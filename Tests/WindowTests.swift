@@ -1118,7 +1118,17 @@ extension WindowTests {
         let train = try await db.add(.init(kind: .image, png: ticket), source: nil, board: travel.id)
         let note = try await db.add(.init(kind: .text, text: "Meet by the clock at the main station.\n\nBring your camera!"), source: notes, board: travel.id)
         try await db.favorite([note.id], in: nil, value: true)
-        let view = try XCTUnwrap(app.panel.contentView)
+        // Off-screen glass has no desktop to sample. Give it a dark backing so
+        // white controls stay readable in both light and dark GitHub themes.
+        let shelf = ShelfView(model: model, options: app.options).background {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.12, green: 0.18, blue: 0.21),
+                                              Color(red: 0.13, green: 0.14, blue: 0.19)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        let view = NSHostingView(rootView: shelf)
+        view.sizingOptions = []
+        app.panel.contentView = view
         app.panel.appearance = NSAppearance(named: .darkAqua)
         app.panel.setFrame(CGRect(x: 0, y: 0, width: 1410, height: 302), display: false)
         model.open()

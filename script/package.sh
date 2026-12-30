@@ -11,6 +11,8 @@ source_app="$PWD/build/Build/Products/Release/Capyko.app"
 stage="$(mktemp -d "$PWD/build/Package-XXXXXX")"
 ditto "$source_app" "$stage/Capyko.app"
 app="$stage/Capyko.app"
+# Strip object-file paths before signing the distributable copy.
+xcrun strip -S "$app/Contents/MacOS/Capyko"
 codesign --force --sign - --options runtime --timestamp=none "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 architectures="$(lipo -archs "$app/Contents/MacOS/Capyko")"
