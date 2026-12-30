@@ -1,0 +1,15 @@
+{
+  "fill": { "solid": "srgb:0.95,0.95,0.95,1.00000" },
+  "groups": [{
+    "lighting": "individual", "specular": false,
+    "translucency": { "enabled": false, "value": 0 },
+    "shadow": { "kind": "none", "opacity": 0 },
+    "layers": [{
+      "name": "Capyko Copy",
+      "image-name": "Copy.png",
+      "glass": false, "hidden": false,
+      "position": { "scale": 0.5, "translation-in-points": [0, 0] }
+    }]
+  }],
+  "supported-platforms": { "squares": "shared" }
+}

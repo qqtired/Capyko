@@ -1,0 +1,16 @@
+"Get Latest Clipboard Item" = "Получить последнюю карточку из истории";
+"Returns the latest history item as text, or empty text for a file or image." = "Возвращает текст последней карточки из истории. Для файла или изображения возвращает пустую строку.";
+"Get First Pinboard Item" = "Получить первую карточку с доски";
+"Returns the first item on the named pinboard as text. Favorites come first." = "Возвращает текст первой карточки на указанной доске. Избранные карточки идут первыми.";
+"Pinboard Name" = "Название доски";
+"Get the first item from ${board}" = "Получить первую карточку с доски ${board}";
+"Search Clipboard History" = "Найти в истории буфера обмена";
+"Returns up to 10 matching texts, including links, code and colors." = "Возвращает до 10 найденных текстов, включая ссылки, код и цвета.";
+"Search Term" = "Запрос";
+"Search clipboard history for ${query}" = "Найти ${query} в истории буфера обмена";
+"Copy as Plain Text" = "Скопировать без форматирования";
+"Copies the first pinboard item without formatting. Leave the name unset for the latest history item. Returns whether text was copied." = "Копирует текст первой карточки с доски без форматирования. Если доска не указана, берёт последнюю карточку из истории. Возвращает признак успешного копирования.";
+"Copy as plain text" = "Скопировать без форматирования";
+"Latest Item" = "Последняя карточка";
+"First Pinboard Item" = "Первая карточка с доски";
+"Search History" = "Поиск в истории";

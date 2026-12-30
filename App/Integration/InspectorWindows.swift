@@ -1,0 +1,192 @@
+import SwiftUI
+
+extension Session {
+    func closePreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        previewID = nil
+        if let preview {
+            panel.removeChildWindow(preview)
+            preview.orderOut(nil)
+            if model.isPresented && tool == nil { panel.makeKey() }
+        }
+        preview = nil
+        if model.lesson == .browse { model.lesson = .search }
+    }
+
+    func refreshPreview() {
+        guard preview != nil || previewID != nil else { return }
+        guard let card = model.primary else { closePreview(); return }
+        if previewID != card.id { showPreview(card) }
+        else { positionPreview() }
+    }
+
+    func showPreview(_ card: Card) {
+        previewTask?.cancel()
+        previewID = card.id
+        previewTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let content = try await library.content(card.id)
+                try Task.checkCancellation()
+                guard model.isPresented, previewID == card.id, model.primary?.id == card.id else { return }
+                let preview = self.preview ?? NSPanel(contentRect: .zero, styleMask: [.titled,.fullSizeContentView],
+                                                      backing: .buffered, defer: false)
+                preview.isReleasedWhenClosed = false
+                preview.titleVisibility = .hidden
+                preview.titlebarAppearsTransparent = true
+                preview.hidesOnDeactivate = false
+                preview.apply(options)
+                preview.level = .floating
+                preview.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+                let view = ClipPreview(card: card, content: content,
+                                       onEdit: { [weak self] in self?.edit(card) },
+                                       onCopy: { [weak self] in self?.action(.copy(plain: false)) },
+                                       onClose: { [weak self] in
+                                           self?.model.playback.takeControl()
+                                           self?.closePreview()
+                                       },
+                                       learning: model.lesson != nil)
+                let host = NSHostingView(rootView: view.ignoresSafeArea().environment(\.locale, options.language.locale))
+                host.sizingOptions = []
+                preview.contentView = host
+                if self.preview == nil {
+                    self.preview = preview
+                    panel.addChildWindow(preview, ordered: .above)
+                }
+                positionPreview()
+                if panel.isVisible { preview.orderFront(nil) }
+                if model.lesson == .space { model.lesson = .browse }
+            } catch {
+                if !Task.isCancelled { closePreview(); model.report(error) }
+            }
+        }
+    }
+
+    private func positionPreview() {
+        guard let preview, let screen = panel.screen else { return }
+        let available = screen.visibleFrame
+        let big = model.primary?.kind == .image
+        let width = min(big ? 900 : 650, available.width - 20)
+        let space = available.maxY - panel.frame.maxY - 22
+        let height = min(big ? 650 : 430, max(320, space))
+        let anchor = model.primaryPosition.flatMap { $0.id == previewID ? panel.frame.minX + $0.midX : nil }
+        let x = (anchor ?? (preview.isVisible ? preview.frame.midX : panel.frame.midX)) - width / 2
+        let frame = CGRect(x: min(max(available.minX + 10, x), available.maxX - width - 10),
+                           y: min(panel.frame.maxY + 12, available.maxY - height - 10),
+                           width: width, height: height)
+        guard preview.frame != frame else { return }
+        if model.lesson != nil, preview.isVisible, !options.reduceMotion,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { animation in
+                animation.duration = 0.26
+                animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                preview.animator().setFrame(frame, display: true)
+            }
+        } else {
+            preview.setFrame(frame, display: true)
+        }
+    }
+
+    private func presentTool<V: View>(_ title: String, size: CGSize, content: V) {
+        guard tool == nil else { tool?.bringForward(); return }
+        closePreview()
+        let window = UtilityWindow(title, content: content.environment(\.locale, options.language.locale),
+                                   size: size, options: options)
+        tool = window
+        if model.isPresented {
+            window.level = .floating
+            panel.addChildWindow(window, ordered: .above)
+        }
+        window.didClose = { [weak self, weak window] in
+            guard let self else { return }
+            if let window, window.parent != nil { self.panel.removeChildWindow(window) }
+            self.templateDraft = nil
+            self.tool = nil
+            if !self.offline && self.model.isPresented { self.panel.makeKeyAndOrderFront(nil) }
+        }
+        if !offline { window.bringForward() }
+    }
+
+    func fillTemplate(_ content: ClipContent, card: Card, plain: Bool, paste: Bool, target: NSRunningApplication?) throws {
+        guard tool == nil else { tool?.bringForward(); return }
+        let draft = try TemplateDraft(content: content, title: card.title, plain: plain, paste: paste)
+        templateDraft = draft
+        draft.onCancel = { [weak self, weak draft] in
+            guard let self, let draft, self.templateDraft === draft else { return }
+            self.tool?.close()
+        }
+        draft.onSubmit = { [weak self, weak draft] value in
+            guard let self, let draft, self.templateDraft === draft else { throw CancellationError() }
+            // Never record a filled reply as history, even in a second running profile.
+            let count = try self.transfer.write([value], plain: plain, transient: true)
+            self.tool?.close()
+            self.promote(card.id)
+            self.completeCopy(count: count, paste: paste, target: target)
+        }
+        let height = 338 + min(191, CGFloat(draft.template.fields.count) * 69)
+        presentTool(tr("Шаблон", "Template"), size: CGSize(width: 536, height: height), content: TemplateEntry(draft: draft))
+    }
+
+    func edit(_ card: Card?) {
+        let board = model.isPresented ? model.query.board : nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                var value: ClipContent?
+                if let card { value = try await library.content(card.id) }
+                let editor = ClipEditor(content: value, onSave: { [weak self] content in
+                    guard let self else { throw CancellationError() }
+                    try await self.save(content, replacing: card, board: board)
+                    self.tool?.close()
+                }, onCancel: { [weak self] in self?.tool?.close() })
+                presentTool(card == nil ? tr("Новая карточка", "New card") : tr("Редактирование", "Edit card"),
+                            size: CGSize(width: 640, height: 520), content: editor)
+            } catch { model.report(error) }
+        }
+    }
+
+    func combine(_ cards: [Card]) {
+        guard cards.count >= 2, cards.allSatisfy({ ![.image, .files].contains($0.kind) }) else {
+            notice(tr("Выберите несколько текстовых карточек", "Select at least two text cards"))
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let clips = try await library.resolve(cards.map(\.id))
+                let view = CombineClipsView(contents: clips, onCopy: { [weak self] text in
+                    guard let self else { throw CancellationError() }
+                    let count = try self.transfer.write([ClipContent(kind: .text, text: text)], plain: true)
+                    self.tool?.close()
+                    self.completeCopy(count: count, paste: false, target: nil)
+                }, onCancel: { [weak self] in self?.tool?.close() })
+                presentTool(tr("Работа с текстом", "Text tools"), size: .init(width: 700, height: 542), content: view)
+            } catch { model.report(error) }
+        }
+    }
+}
+
+extension Session {
+    func scanCode(_ card: Card) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let png = try await library.content(card.id).png else { throw LibraryError.invalidClip }
+                let codes = try await Task.detached(priority: .userInitiated) { try QRText.read(png) }.value
+                guard model.isPresented, model.primary?.id == card.id, tool == nil else { return }
+                guard !codes.isEmpty else {
+                    notice(tr("На изображении не найден QR-код", "No QR code found in this image"))
+                    return
+                }
+                let result = QRResult(codes: codes, copy: { [weak self] text in
+                    guard let self else { throw CancellationError() }
+                    let count = try self.transfer.write([ClipContent(kind: .text, text: text)], plain: true)
+                    self.tool?.close()
+                    self.completeCopy(count: count, paste: false, target: nil)
+                }, cancel: { [weak self] in self?.tool?.close() })
+                presentTool(tr("QR-код", "QR code"), size: .init(width: 560, height: 350), content: result)
+            } catch { model.report(error) }
+        }
+    }
+}

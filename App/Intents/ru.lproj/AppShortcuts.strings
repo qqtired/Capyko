@@ -1,0 +1,4 @@
+"Get the latest item from ${applicationName}" = "Получи последнюю карточку из ${applicationName}";
+"Get a pinboard item from ${applicationName}" = "Получи карточку с доски в ${applicationName}";
+"Search clipboard history in ${applicationName}" = "Найди в истории буфера обмена в ${applicationName}";
+"Copy plain text with ${applicationName}" = "Скопируй без форматирования через ${applicationName}";

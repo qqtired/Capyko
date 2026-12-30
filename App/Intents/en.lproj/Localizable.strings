@@ -1,0 +1,16 @@
+"Get Latest Clipboard Item" = "Get Latest Clipboard Item";
+"Returns the latest history item as text, or empty text for a file or image." = "Returns the latest history item as text, or empty text for a file or image.";
+"Get First Pinboard Item" = "Get First Pinboard Item";
+"Returns the first item on the named pinboard as text. Favorites come first." = "Returns the first item on the named pinboard as text. Favorites come first.";
+"Pinboard Name" = "Pinboard Name";
+"Get the first item from ${board}" = "Get the first item from ${board}";
+"Search Clipboard History" = "Search Clipboard History";
+"Returns up to 10 matching texts, including links, code and colors." = "Returns up to 10 matching texts, including links, code and colors.";
+"Search Term" = "Search Term";
+"Search clipboard history for ${query}" = "Search clipboard history for ${query}";
+"Copy as Plain Text" = "Copy as Plain Text";
+"Copies the first pinboard item without formatting. Leave the name unset for the latest history item. Returns whether text was copied." = "Copies the first pinboard item without formatting. Leave the name unset for the latest history item. Returns whether text was copied.";
+"Copy as plain text" = "Copy as plain text";
+"Latest Item" = "Latest Item";
+"First Pinboard Item" = "First Pinboard Item";
+"Search History" = "Search History";

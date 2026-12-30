@@ -1,0 +1,382 @@
+import SwiftUI
+
+struct ShelfView: View {
+    @ObservedObject var model: ShelfModel
+    @ObservedObject var options: Options
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if model.masked {
+                VStack(spacing: 12) {
+                    Image(systemName: "eye.slash").font(.largeTitle).foregroundStyle(.secondary)
+                    Text(tr("Содержимое скрыто", "Content is hidden")).font(.headline)
+                    Text(tr("При демонстрации экрана открытые карточки будут видны другим.",
+                            "Anyone watching your screen will see the cards you reveal."))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Button(tr("Настройки…", "Settings…")) { model.perform?(.settings) }
+                        Button(tr("Показать до закрытия", "Reveal until closed")) { model.masked = false }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            } else {
+                GeometryReader { bounds in
+                    contents(ShelfMetrics(height: bounds.size.height))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            if model.lesson == nil || model.lesson == .examples {
+                ShelfResizeEdge().frame(height: 12).padding(.horizontal, 22)
+            }
+        }
+        .allowsHitTesting(model.confirmation == nil)
+        .accessibilityHidden(model.confirmation != nil)
+        .coordinateSpace(name: "shelf")
+        .background { surface }
+        .overlayPreferenceValue(TourTargets.self) { targets in
+            if model.lesson != nil && model.lesson != .examples {
+                TourOverlay(model: model, player: model.playback, targets: targets,
+                            reduceMotion: options.reduceMotion)
+            }
+        }
+        .overlay {
+            if let request = model.confirmation {
+                confirmation(request)
+            }
+        }
+        .animation(options.reduceMotion ? nil : .easeOut(duration: 0.14), value: model.confirmation)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.14)).allowsHitTesting(false) }
+        .environment(\.locale, options.language.locale)
+        .id(options.language)
+        .transaction { if options.reduceMotion { $0.disablesAnimations = true } }
+    }
+
+    private func confirmation(_ request: ShelfConfirmation) -> some View {
+        let quitting = request == .quit
+        let title = quitting ? tr("Завершить \(Product.name)?", "Quit \(Product.name)?")
+                             : tr("Удалить все примеры?", "Remove all examples?")
+        let detail = quitting ? tr("Запись новых копий остановится.", "Clipboard recording will stop.")
+                              : tr("Ваши карточки и доски останутся.", "Your cards and boards will stay.")
+        return ZStack {
+            Color.black.opacity(0.40)
+                .contentShape(Rectangle())
+                .onTapGesture { model.confirmation = nil }
+            VStack(spacing: 18) {
+                HStack(spacing: 14) {
+                    Image(systemName: quitting ? "power" : "trash")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.red)
+                        .frame(width: 42, height: 42)
+                        .background(.red.opacity(0.11), in: .circle)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.system(size: 17, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(detail)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 10) {
+                    Button { model.confirmation = nil } label: {
+                        Text(tr("Отмена", "Cancel")).frame(maxWidth: .infinity)
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.bordered)
+                    // The shelf can be non-key, so use the same plain button as the
+                    // header controls and keep the confirmation visually distinct.
+                    Button {
+                        if quitting { model.confirmQuit() }
+                        else { model.confirmExampleRemoval() }
+                    } label: {
+                        Text(quitting ? tr("Завершить", "Quit") : tr("Удалить все", "Remove all"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                            .background(Color(red: 0.80, green: 0.16, blue: 0.17), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .controlSize(.large)
+            }
+            .frame(width: 318)
+            .padding(22)
+            .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 23))
+            .overlay(RoundedRectangle(cornerRadius: 23).strokeBorder(.primary.opacity(0.12)))
+            .shadow(color: .black.opacity(0.23), radius: 18, y: 5)
+            .accessibilityElement(children: .contain)
+        }
+        .transition(.opacity)
+    }
+
+    private func contents(_ metrics: ShelfMetrics) -> some View {
+        VStack(spacing: 0) {
+            ShelfHeader(state: model.header, recording: model.recordingOptions ?? options,
+                        barHeight: metrics.header, learning: model.lesson != nil && model.lesson != .examples,
+                        examples: model.lesson == .examples, save: { board in
+                try await model.boardChange { library in
+                    try await library.save(board)
+                    if let pending = model.newBoard, pending.id == board.id {
+                        try await library.file(pending.items, in: board.id, value: true)
+                    }
+                    model.newBoard = nil
+                }
+            }, delete: { board in
+                try await model.boardChange { try await $0.removeBoard(board.id) }
+            }, reorder: { ids in
+                try await model.boardChange { try await $0.reorder(ids) }
+            }, file: { ids, board in
+                model.file(ids, board: board, open: true)
+            }, settings: { model.perform?(.settings) }, quit: { model.requestQuit() })
+            .frame(height: metrics.header)
+            .overlay(alignment: .leading) {
+                if model.lesson == .examples {
+                    Button { model.requestExampleRemoval() } label: {
+                        Label(tr("Удалить примеры", "Remove examples"), systemImage: "trash")
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(.primary.opacity(0.08), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 18)
+                    .accessibilityIdentifier("shelf.removeExamples")
+                } else if model.hasReturn {
+                    Button { model.goBack() } label: {
+                        Label(tr("К результатам", "Back to results"), systemImage: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.leading, 24)
+                }
+            }
+            .zIndex(2)
+            .allowsHitTesting(model.lesson == nil || model.lesson == .examples || model.header.searching)
+            if let message = model.failed {
+                VStack(spacing: 10) {
+                    Text(verbatim: message)
+                    Button(tr("Повторить", "Retry")) { model.update() }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.cards.isEmpty && !(model.favoritesCollapsed && model.favoriteCount > 0) {
+                placeholder
+            } else {
+                row(metrics)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if model.hints && options.showHints && (model.lesson == nil || model.lesson == .examples) && !model.cards.isEmpty {
+                Text(tr("↵  Копировать     ⌥↵  Только текст     Пробел  Просмотр     ⌘E  Изменить     ⌘F  Поиск     ⌘N  Создать",
+                        "↵  Copy     ⌥↵  Plain text     Space  Preview     ⌘E  Edit     ⌘F  Search     ⌘N  New"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8).padding(.bottom, metrics.height < 280 ? 3 : 5)
+            }
+        }
+    }
+
+    @ViewBuilder private var surface: some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        if opaque {
+            shape.fill(Color(nsColor: .windowBackgroundColor))
+        } else if #available(macOS 26, *) {
+            Color.clear.glassEffect(.regular, in: shape)
+        } else {
+            shape.fill(.regularMaterial)
+        }
+    }
+
+    private var placeholder: some View {
+        let filtered = model.query != ClipQuery(board: model.query.board)
+        let board = model.query.board != nil
+        return VStack(spacing: 9) {
+            if model.loading {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: filtered ? "magnifyingglass" : board ? "pin" : "doc.on.clipboard")
+                    .font(.system(size: 26))
+                    .foregroundStyle(.secondary)
+                Text(filtered ? tr("Совпадений нет", "No matches")
+                     : board ? tr("На доске пока пусто", "This board is empty")
+                     : tr("Здесь появятся ваши копии", "Your clipboard history starts here"))
+                    .font(.headline)
+                if filtered {
+                    Button(tr("Сбросить фильтры", "Clear filters")) { model.header.reset() }
+                } else if board {
+                    Text(tr("Перетащите карточку из истории на название доски.", "Drag a card from history onto the board name."))
+                        .foregroundStyle(.secondary)
+                } else if options.paused {
+                    Button(tr("Возобновить запись", "Resume recording")) { options.paused = false }
+                } else {
+                    Text(tr("Скопируйте текст, файл или изображение с помощью ⌘C.", "Copy text, a file or an image with ⌘C."))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 30)
+    }
+
+    private func row(_ metrics: ShelfMetrics) -> some View {
+        let split = model.cards.first?.isFavorite(in: model.query.board) == true
+            ? model.cards.first { !$0.isFavorite(in: model.query.board) }?.id : nil
+        let folded = model.favoritesCollapsed && model.favoriteCount > 0
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    if folded {
+                        FavoritesHandle(model: model, metrics: metrics, collapsed: true)
+                            .padding(.trailing, max(15, metrics.gap * 0.65))
+                            .id("foldedFavorites")
+                        if model.cards.isEmpty && !model.loading {
+                            Text(tr("Избранное свёрнуто", "Favorites are collapsed"))
+                                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
+                        }
+                    }
+                    ForEach(model.cards) { card in
+                        ShelfCard(model: model, options: options, card: card, side: metrics.side)
+                            .allowsHitTesting(model.lesson == nil || model.lesson == .examples)
+                            .overlay {
+                                if model.lesson != nil && model.lesson != .examples {
+                                    Color.clear.contentShape(Rectangle())
+                                        .onTapGesture {
+                                            model.playback.takeControl()
+                                            model.click(card, modifiers: [], count: 1, singleClick: false)
+                                        }
+                                }
+                            }
+                            .padding(.leading, card.id == split ? metrics.favoritesGap :
+                                     (card.id == model.cards.first?.id ? 0 : metrics.gap))
+                            .overlay(alignment: .leading) {
+                                if card.id == split {
+                                    FavoritesHandle(model: model, metrics: metrics, collapsed: false)
+                                }
+                            }
+                            .padding(.vertical, 7)
+                            .id(card.id)
+                            .onAppear { model.reached(card) }
+                    }
+                    if model.canFold && !folded && split == nil && model.favoriteCount > 0 {
+                        FavoritesHandle(model: model, metrics: metrics, collapsed: false)
+                    }
+                }
+                .padding(.horizontal, metrics.edge)
+                .padding(.top, metrics.top)
+                .padding(.bottom, max(10, metrics.height - metrics.header - metrics.side - metrics.top - 16))
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .onChange(of: metrics.side) {
+                if let primary = model.selection.primary { proxy.scrollTo(primary) }
+            }
+            .onChange(of: model.scrollRequest, initial: true) {
+                if folded && model.selection.primary == model.cards.first?.id {
+                    proxy.scrollTo("foldedFavorites")
+                } else if let primary = model.selection.primary {
+                    proxy.scrollTo(primary)
+                }
+            }
+        }
+    }
+}
+
+private struct FavoritesHandle: View {
+    @ObservedObject var model: ShelfModel
+    let metrics: ShelfMetrics
+    let collapsed: Bool
+    @State private var hovering = false
+
+    private var label: String {
+        collapsed ? tr("Развернуть избранное", "Expand favorites")
+                  : tr("Свернуть избранное", "Collapse favorites")
+    }
+
+    var body: some View {
+        Button(action: model.toggleFavorites) {
+            VStack(spacing: 6) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: collapsed ? 13 : 10))
+                    .frame(height: collapsed ? 16 : 12)
+                    .foregroundStyle(collapsed || hovering ? Color.yellow : Color.secondary.opacity(0.65))
+                if collapsed {
+                    Text(model.favoriteCount.formatted())
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                } else {
+                    Capsule().fill(Color.secondary.opacity(0.65)).frame(width: 1)
+                }
+            }
+            .padding(.vertical, 6)
+            .frame(width: metrics.favoritesGap, height: metrics.side)
+            .background {
+                if collapsed || hovering {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(hovering ? 0.12 : 0.07))
+                        .padding(.horizontal, collapsed ? 0 : 6)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(model.canFold ? label : tr("Избранное", "Favorites"))
+        .accessibilityLabel(label)
+        .accessibilityValue(model.favoriteCount.formatted())
+        .accessibilityIdentifier("shelf.favorites")
+        .disabled(!model.canFold)
+        .accessibilityHidden(!model.canFold)
+        .onHover { hovering = $0 && model.canFold }
+    }
+}
+
+private struct ShelfCard: View {
+    @ObservedObject var model: ShelfModel
+    @ObservedObject var options: Options
+    let card: Card
+    let side: CGFloat
+    @State private var hovered = false
+
+    var body: some View {
+        let primary = card.id == model.selection.primary
+        CardFace(card: card, side: side, selected: model.selection.ids.contains(card.id),
+                 starred: card.isFavorite(in: model.query.board), onBoard: model.query.board != nil,
+                 hovered: hovered, showSource: options.showSource, showTime: options.showTime,
+                 fetchLinks: options.fetchLinks, load: { try await model.library.content(card.id) },
+                 onStar: { model.favorite([card]) }, boards: model.header,
+                 onTrash: { model.remove([card.id]) }, onRename: { model.beginRename(card) },
+                 renameText: Binding(get: { model.renameID == card.id ? model.draft : nil },
+                                     set: { if model.renameID == card.id { model.draft = $0 } }),
+                 finishRename: { commit in
+                     if model.renameID == card.id { model.finishRename(commit) }
+                 }, example: model.lesson == .examples)
+            .anchorPreference(key: TourTargets.self, value: .bounds) {
+                guard model.lesson != nil, model.lesson != .examples else { return [:] }
+                if primary { return [.card: $0] }
+                if model.cards.count == 2, model.cards.last?.id == card.id { return [.second: $0] }
+                return [:]
+            }
+            .background { CardInput(model: model, card: card, singleClick: options.singleClick) }
+            .onGeometryChange(for: CGFloat?.self) { geometry in
+                primary ? geometry.frame(in: .named("shelf")).midX : nil
+            } action: { midX in
+                guard let midX, model.selection.primary == card.id else { return }
+                model.primaryPosition = (card.id, midX)
+                model.primaryChanged?()
+            }
+            .overlay {
+                if model.flash == card.id {
+                    RoundedRectangle(cornerRadius: 21).stroke(.tint, lineWidth: 3)
+                        .padding(-4).allowsHitTesting(false)
+                }
+            }
+            .onHover { hovered = $0 }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(verbatim: card.title ?? card.kind.label))
+            .accessibilityAddTraits(model.selection.ids.contains(card.id) ? [.isSelected] : [])
+            .accessibilityAction { model.focus(card); model.perform?(.copy(plain: false)) }
+    }
+}

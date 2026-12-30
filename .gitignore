@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+build/
+dist/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+REPORT/
+*.p12
+*.mobileprovision
+.env
+
+output/playwright/

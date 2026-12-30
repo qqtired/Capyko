@@ -1,0 +1,320 @@
+import SwiftUI
+
+struct ShelfHeader: View {
+    @ObservedObject var state: HeaderState
+    @ObservedObject var recording: Options
+    var barHeight: CGFloat = 64
+    var learning = false
+    var examples = false
+    let save: (Board) async throws -> Void
+    let delete: (Board) async throws -> Void
+    let reorder: ([UUID]) async throws -> Void
+    let file: ([UUID], UUID) -> Void
+    let settings: () -> Void
+    let quit: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var widths: [UUID: CGFloat] = [:]
+    @State private var pending = false
+    @State private var reorderError: String?
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if state.searching {
+                HeaderSearch(state: state, short: barHeight < 60)
+                    .anchorPreference(key: TourTargets.self, value: .bounds) { learning ? [.search: $0] : [:] }
+                    .frame(maxWidth: .infinity)
+            } else {
+                boardStrip.padding(.horizontal, max(examples ? 156 : 0, recording.pauseUntil == nil ? 144 : 182))
+            }
+            HStack(spacing: 6) {
+                if !learning && (!examples || recording.wasWelcomed) {
+                    RecordingButton(options: recording)
+                }
+                ShelfIconButton(symbol: "gearshape", label: tr("Настройки", "Settings"), action: settings)
+                    .accessibilityIdentifier("shelf.settings")
+                ShelfIconButton(symbol: "power", label: tr("Завершить \(Product.name)", "Quit \(Product.name)"),
+                                destructive: true, action: quit)
+                    .accessibilityIdentifier("shelf.quit")
+            }
+            .opacity(learning ? 0 : 1)
+            .allowsHitTesting(!learning)
+            .accessibilityHidden(learning)
+        }
+        .padding(.horizontal, 24)
+        .frame(height: barHeight)
+        // A new board can originate from a card menu while the tab strip is offscreen or hidden.
+        .popover(isPresented: editorBinding(for: nil), arrowEdge: .top) { editor }
+        .alert(tr("Не удалось изменить порядок досок", "Couldn’t reorder pinboards"),
+               isPresented: Binding(get: { reorderError != nil }, set: { if !$0 { reorderError = nil } })) {
+            Button(tr("Закрыть", "Close")) { reorderError = nil }
+        } message: { Text(reorderError ?? "") }
+    }
+
+    private var boardStrip: some View {
+        GeometryReader { space in
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    HStack(spacing: BoardDrag.gap) {
+                        Button { state.search("") } label: {
+                            Image(systemName: "magnifyingglass").font(.system(size: 16))
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(tr("Поиск", "Search") + "  ⌘F")
+                        .accessibilityLabel(tr("Поиск", "Search"))
+                        .anchorPreference(key: TourTargets.self, value: .bounds) { learning ? [.search: $0] : [:] }
+                        .padding(.trailing, 6)
+
+                        Button { state.switchBoard(nil) } label: {
+                            TabLabel(board: nil, selected: state.query.board == nil)
+                        }
+                        .buttonStyle(.plain)
+                        .help(tr("Буфер обмена", "Clipboard") + "  ⌘1")
+                        .id(StripItem.history)
+
+                        ForEach(state.boards) { board in
+                            Group {
+                                if examples {
+                                    Button { state.switchBoard(board.id) } label: {
+                                        TabLabel(board: board, selected: state.query.board == board.id)
+                                    }
+                                    .buttonStyle(.plain)
+                                } else { boardTab(board) }
+                            }
+                            .id(StripItem.board(board.id))
+                        }
+
+                        if !examples {
+                            Button {
+                                state.draft = Board(name: "", color: BoardTint.blue)
+                            } label: {
+                                Image(systemName: "plus").font(.system(size: 15))
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(tr("Новая доска", "New Pinboard"))
+                            .accessibilityLabel(tr("Новая доска", "New Pinboard"))
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: space.size.width, minHeight: space.size.height)
+                    .onPreferenceChange(BoardWidths.self) { widths = $0 }
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: state.query.board, initial: true) {
+                    if let id = state.query.board {
+                        reader.scrollTo(StripItem.board(id))
+                    } else {
+                        reader.scrollTo(StripItem.history, anchor: .trailing)
+                    }
+                }
+                .onChange(of: state.boards.map(\.id)) {
+                    state.drag = nil
+                    if let id = state.query.board { reader.scrollTo(StripItem.board(id)) }
+                }
+            }
+        }
+    }
+
+    private enum StripItem: Hashable { case history, board(UUID) }
+
+    private func boardTab(_ board: Board) -> some View {
+        let edit = {
+            state.draft = board
+        }
+        let activate = {
+            if state.query.board == board.id { edit() } else { state.switchBoard(board.id) }
+        }
+        return BoardButton(board: board, selected: state.query.board == board.id,
+                           activate: activate, edit: edit, begin: {
+            if !pending { state.drag = BoardDrag(id: board.id, original: state.boards.map(\.id), widths: widths) }
+        }, move: { delta in
+            if state.drag?.id == board.id { state.drag?.distance = delta }
+        }, finish: finishDrag, file: { file($0, board.id) })
+        .background {
+            GeometryReader { bounds in
+                Color.clear.preference(key: BoardWidths.self, value: [board.id: bounds.size.width])
+            }
+        }
+        .popover(isPresented: editorBinding(for: board.id), arrowEdge: .top) { editor }
+        .offset(x: state.drag?.offset(board.id) ?? 0)
+        .animation(reduceMotion || state.drag?.id == board.id ? nil : .easeOut(duration: 0.15),
+                   value: state.drag?.offset(board.id))
+        .zIndex(state.drag?.id == board.id ? 1 : 0)
+    }
+
+    private func finishDrag(_ accepted: Bool) {
+        guard let drag = state.drag else { return }
+        let order = drag.proposed
+        guard accepted, order != drag.original, state.boards.map(\.id) == drag.original else {
+            state.drag = nil
+            return
+        }
+        pending = true
+        Task {
+            defer {
+                state.drag = nil
+                pending = false
+            }
+            do { try await reorder(order) } catch { reorderError = error.localizedDescription }
+        }
+    }
+
+    private func editorBinding(for id: UUID?) -> Binding<Bool> {
+        Binding(get: {
+            guard let draft = state.draft else { return false }
+            return state.creating ? id == nil : id == draft.id
+        }, set: { visible in
+            if !visible && (state.creating ? id == nil : id == state.draft?.id) {
+                state.confirmingDelete = false
+                state.draft = nil
+            }
+        })
+    }
+
+    @ViewBuilder private var editor: some View {
+        if let draft = state.draft {
+            BoardEditor(state: state, original: draft, creating: state.creating, save: save, delete: delete)
+                .id(draft.id)
+        }
+    }
+}
+
+private struct BoardButton: View {
+    let board: Board
+    let selected: Bool
+    let activate: () -> Void
+    let edit: () -> Void
+    let begin: () -> Void
+    let move: (CGFloat) -> Void
+    let finish: (Bool) -> Void
+    let file: ([UUID]) -> Void
+    @State private var targeted = false
+
+    var body: some View {
+        Button(action: activate) {
+            TabLabel(board: board, selected: selected)
+        }
+        .buttonStyle(.plain)
+        .background(Color.accentColor.opacity(targeted ? 0.20 : 0), in: Capsule())
+        .overlay {
+            if targeted { Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+            BoardSurface(activate: activate, edit: edit, begin: begin, move: move, finish: finish,
+                         file: file, targeted: $targeted)
+        }
+        .help(board.name)
+        .accessibilityAction(named: tr("Изменить", "Edit"), edit)
+    }
+}
+
+private struct TabLabel: View {
+    let board: Board?
+    let selected: Bool
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let board {
+                if let emoji = board.emoji, !emoji.isEmpty { Text(emoji) }
+                else if BoardTint.normalized(board.color) != nil {
+                    Circle().fill(BoardTint.color(board.color)).frame(width: 10, height: 10)
+                }
+                Text(board.name).lineLimit(1).frame(maxWidth: 200)
+            } else {
+                Image(systemName: "clock")
+                Text(tr("Буфер обмена", "Clipboard"))
+            }
+        }
+        .font(.system(size: 13, weight: .regular))
+        .padding(.horizontal, 10.4)
+        .frame(height: 28)
+        .background(.primary.opacity(selected ? 0.08 : hover ? 0.05 : 0), in: Capsule())
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct ShelfIconButton: View {
+    let symbol: String
+    let label: String
+    var destructive = false
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 32, height: 32)
+                .foregroundStyle(destructive && hovered ? Color.red : Color.primary)
+                .background {
+                    Circle().fill((destructive ? Color.red : Color.primary).opacity(hovered ? 0.12 : 0))
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+        .onHover { hovered = $0 }
+    }
+}
+
+struct RecordingButton: View {
+    @ObservedObject var options: Options
+    @State private var hovered = false
+
+    private var label: String {
+        options.paused ? tr("Возобновить запись", "Resume recording") : tr("Приостановить запись", "Pause recording")
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                if options.paused { options.paused = false }
+                else { options.pauseRecording() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: options.paused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    if let end = options.pauseUntil {
+                        Text(timerInterval: Date.distantPast...end, countsDown: true)
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .frame(width: 36)
+                    }
+                }
+                .padding(.leading, 5).frame(minWidth: 32, minHeight: 30)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("shelf.recording")
+            .help(label)
+            Menu {
+                Button(tr("На 5 минут", "For 5 minutes")) { options.pauseRecording(for: 5 * 60) }
+                Button(tr("На 30 минут", "For 30 minutes")) { options.pauseRecording(for: 30 * 60) }
+                Button(tr("Пока не верну", "Until I resume")) { options.pauseRecording() }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 21, height: 30)
+                    .padding(.trailing, 3)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(tr("Длительность паузы", "Pause duration"))
+            .help(tr("Длительность паузы", "Pause duration"))
+        }
+        .foregroundStyle(options.paused ? Color.orange : Color.primary)
+        .background {
+            Capsule().fill(options.paused ? Color.orange.opacity(hovered ? 0.25 : 0.15)
+                            : Color.primary.opacity(hovered ? 0.09 : 0))
+        }
+        .onHover { hovered = $0 }
+    }
+}
