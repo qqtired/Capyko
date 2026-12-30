@@ -18,7 +18,7 @@
 
 <p align="center">macOS 14+ &nbsp; · &nbsp; Apple silicon and Intel &nbsp; · &nbsp; English and Russian &nbsp; · &nbsp; MIT</p>
 
-![Capyko’s clipboard shelf with a favorite note, train ticket, color, code, reply template and image](docs/shelf-en.png)
+![Capyko’s clipboard shelf with a favorite note, train ticket, color, code, reply template and image](https://raw.githubusercontent.com/qqtired/Capyko/v1.0.0-beta.13/docs/shelf-en.png)
 
 ## Get started
 
@@ -34,7 +34,7 @@
 
 Remember the word **platform** but not the filename? Enable **Settings → General → Search text in images**. Capyko uses Apple Vision to read English and Russian on your Mac. Search can then find the ticket below even if you never named it.
 
-<img src="docs/search-en.png" width="748" alt="Searching for platform finds a screenshot of a ticket marked Platform 4">
+<img src="https://raw.githubusercontent.com/qqtired/Capyko/v1.0.0-beta.13/docs/search-en.png" width="748" alt="Searching for platform finds a screenshot of a ticket marked Platform 4">
 
 The index builds in the background, one image at a time. On battery power, new copies take priority and older images wait for power. Turning the setting off clears the text index and keeps the images.
 
