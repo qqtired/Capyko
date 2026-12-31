@@ -2,8 +2,20 @@ import SwiftUI
 
 struct AboutSettings: View {
     let onWelcome: () -> Void
+    @ObservedObject private var updates = AppUpdates.shared
 
-    @State private var showingUpdates = false
+    var body: some View {
+        AboutContent(onWelcome: onWelcome, controls: updates.available ? UpdateSettings(
+            phase: updates.phase, automatic: Binding(get: { updates.automatic }, set: updates.setAutomatic),
+            check: updates.check, discard: updates.discard, install: { NSApp.terminate(nil) }
+        ) : nil)
+    }
+}
+
+struct AboutContent: View {
+    let onWelcome: () -> Void
+    let controls: UpdateSettings?
+
     @State private var showingLicense = false
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
@@ -17,17 +29,14 @@ struct AboutSettings: View {
             Text(Product.name)
                 .font(.system(size: 38, weight: .bold, design: .rounded))
                 .accessibilityAddTraits(.isHeader)
-            Text(tr("Версия \(Product.version) · сборка \(Product.build)", "Version \(Product.version) · build \(Product.build)"))
+            Text(tr("Версия \(Product.version) · Beta \(Product.build)", "Version \(Product.version) · Beta \(Product.build)"))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .padding(.top, 6)
 
-            Text(tr("История буфера обмена для Mac.\nКопии, избранное и доски в одной панели.",
-                    "Clipboard history for Mac.\nCopies, favorites and boards in one panel."))
-                .font(.system(size: 15))
-                .lineSpacing(3)
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 24)
+            if let controls {
+                controls.padding(.top, 23)
+            }
             HStack(spacing: 12) {
                 Button { onWelcome() } label: {
                     Label(tr("Как пользоваться", "Take a Tour"), systemImage: "play.circle")
@@ -38,17 +47,13 @@ struct AboutSettings: View {
             }
             .controlSize(.large)
             .buttonBorderShape(.capsule)
-            if AppUpdates.shared.available {
-                Button(tr("Обновления…", "Updates…")) { showingUpdates = true }
-                    .padding(.top, 12)
-            }
+            .padding(.top, 20)
             Spacer()
             Text(tr("Автор — \(Product.author)", "Created by \(Product.author)"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 25)
         }
-        .sheet(isPresented: $showingUpdates) { UpdateSettings() }
         .sheet(isPresented: $showingLicense) { LicenseSheet() }
     }
 

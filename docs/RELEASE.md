@@ -20,3 +20,7 @@ Compare the times of the OS prompt and the app's return to the requested tab. Wi
 Exercise a return before expiry, a second private tab, manual lock and expiry while viewing a card. Use TEST_RUNNER_CAPYKO_TEST_REAL_TIMEOUT=1 for the five-minute run. Check cancellation and re-authentication for Remove Protection both with and without a timer. Verify the restored board position, contents and export behavior after reopening. Run these checks on synthetic data only.
 
 When a protected card is selected, test the actual AppKit mouse-down path. A single click must update selection before a possible double click. Press Space, change cards by click and arrow keys, and verify that the same child panel follows its card at the bottom and sides. Confirm that expiry and tab changes remove the preview content and the private copy never enters history.
+
+## Update settings checks
+
+Pass isolated bindings and handlers to UpdateSettings for screenshots. For a live update test, give AppUpdates its own temporary UserDefaults suite and a disposable copy of the previous release. An alternate home directory alone does not isolate preferences for the same bundle identifier. Avoid AppUpdates.shared in test tools. Check the original app settings before and after the test. Exercise cancellation, retry, installation on normal exit and a fresh check on the new version.

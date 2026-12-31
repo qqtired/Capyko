@@ -117,51 +117,101 @@ final class AppUpdates: ObservableObject {
 }
 
 struct UpdateSettings: View {
-    @ObservedObject private var updates = AppUpdates.shared
+    let phase: AppUpdates.Phase
+    @Binding var automatic: Bool
+    let check: () -> Void
+    let discard: () -> Void
+    let install: () -> Void
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text(tr("Обновления Capyko", "Capyko updates")).font(.title2.bold())
-            UpdateConsent()
-            Text(tr("Раз в сутки Capyko проверяет GitHub. Если есть новая версия, приложение скачает её, проверит подпись и установит при выходе. История остаётся на Mac.",
-                    "Capyko checks GitHub once a day. It downloads new releases, verifies the signature and installs on quit. History stays on this Mac."))
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text(status).font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack { actions }
-                VStack { actions }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                statusIcon.frame(width: 20)
+                Text(status)
+                    .fontWeight(.medium)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("updates.status")
+                Spacer(minLength: 0)
+                actions
             }
+            .frame(minHeight: 44)
+            .help(detail)
+            Divider()
+            HStack(spacing: 10) {
+                Image(systemName: "clock")
+                    .foregroundStyle(.secondary).frame(width: 20)
+                Text(tr("Обновлять при выходе", "Update on quit"))
+                Spacer()
+                Toggle(tr("Обновлять при выходе", "Update on quit"), isOn: $automatic)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("updates.automatic")
+            }
+            .frame(minHeight: 44)
+            .help(tr("Проверять раз в день и устанавливать обновления при выходе.",
+                     "Check daily and install updates when you quit."))
         }
-        .padding(28).frame(width: 440)
+        .padding(.horizontal, 15)
+        .frame(width: 420)
+        .background(.primary.opacity(0.048), in: .rect(cornerRadius: 15))
+    }
+
+    @ViewBuilder private var statusIcon: some View {
+        switch phase {
+        case .checking, .downloading: ProgressView().controlSize(.small)
+        case .ready: Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
+        case .current: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        case .idle: Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder private var actions: some View {
-        if case .ready = updates.phase {
-            Button(tr("Отменить обновление", "Cancel update")) { updates.discard() }
-            Button(tr("Завершить и обновить", "Quit and update")) { NSApp.terminate(nil) }
-        } else {
-            Button(tr("Проверить и подготовить", "Check and prepare")) { updates.check() }
-                .disabled(updates.busy)
+        switch phase {
+        case .ready:
+            Button(tr("Отменить", "Cancel"), action: discard)
+                .buttonStyle(.borderless)
+                .accessibilityLabel(tr("Отменить обновление", "Cancel update"))
+                .accessibilityIdentifier("updates.cancel")
+            Button(tr("Выйти и обновить", "Quit and update"), action: install)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("updates.install")
+        case .failed:
+            Button(tr("Повторить", "Retry"), action: check)
+                .accessibilityIdentifier("updates.retry")
+        case .idle, .current:
+            Button(tr("Проверить", "Check now"), action: check)
+                .accessibilityLabel(tr("Проверить обновления", "Check for updates"))
+                .accessibilityIdentifier("updates.check")
+        case .checking, .downloading: EmptyView()
         }
-        Button(tr("Готово", "Done")) { dismiss() }.keyboardShortcut(.cancelAction)
     }
 
-    @Environment(\.dismiss) private var dismiss
-
     private var status: String {
-        switch updates.phase {
-        case .idle: tr("Установлена сборка \(Product.build)", "Installed build \(Product.build)")
-        case .checking: tr("Проверяем выпуск…", "Checking for updates…")
-        case .downloading(let n): tr("Скачиваем сборку \(n) на этом Mac…", "Downloading build \(n)…")
-        case .ready(let n): tr("Сборка \(n) готова. После выхода откройте Capyko снова.",
-                               "Build \(n) is ready. Open Capyko again after quitting.")
-        case .current: tr("Установлена последняя версия.", "Capyko is up to date.")
-        case .failed(.integrity): tr("Выпуск не прошёл проверку. Установка остановлена.",
-                                     "Release verification failed. Installation stopped.")
-        case .failed(.installation): tr("Не удалось заменить приложение. Проверьте права на папку «Программы».",
-                                        "Could not replace the app. Check Applications folder permissions.")
-        case .failed(.network): tr("Не удалось получить выпуск. Проверьте соединение и повторите попытку.",
-                                   "Couldn’t fetch the release. Check your connection and try again.")
+        switch phase {
+        case .idle: tr("Обновления", "Updates")
+        case .checking: tr("Проверяем…", "Checking…")
+        case .downloading(let n): tr("Загружаем Beta \(n)…", "Downloading Beta \(n)…")
+        case .ready(let n): tr("Beta \(n) готова", "Beta \(n) is ready")
+        case .current: tr("У вас последняя версия", "You’re up to date")
+        case .failed(.network): tr("Не удалось подключиться", "Couldn’t connect")
+        case .failed(.integrity): tr("Обновление не прошло проверку", "Update verification failed")
+        case .failed(.installation): tr("Не удалось установить обновление", "Couldn’t install the update")
+        }
+    }
+
+    private var detail: String {
+        switch phase {
+        case .ready:
+            tr("После выхода откройте Capyko снова.", "Open Capyko again after quitting.")
+        case .failed(.installation):
+            tr("Проверьте доступ к папке «Программы».", "Check access to the Applications folder.")
+        case .failed(.network):
+            tr("Проверьте подключение к интернету.", "Check your internet connection.")
+        case .idle, .current:
+            tr("Проверить и загрузить новую версию, если она доступна.",
+               "Check for an update and download it if available.")
+        default: status
         }
     }
 }

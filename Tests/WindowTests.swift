@@ -1511,3 +1511,33 @@ extension WindowTests {
         XCTAssertTrue(route.entries.isEmpty)
     }
 }
+
+extension WindowTests {
+    func testAboutUpdateControlsInBothLanguages() async throws {
+        let old = AppLanguage.current
+        defer { AppLanguage.current = old }
+        let phases: [(String, AppUpdates.Phase)] = [
+            ("idle", .idle), ("ready", .ready(24)), ("current", .current),
+            ("checking", .checking), ("download", .downloading(24)),
+            ("retry", .failed(.network)), ("integrity", .failed(.integrity)), ("install", .failed(.installation))
+        ]
+        for (locale, dark) in [(AppLanguage.ru, true), (.ru, false), (.en, false)] {
+            AppLanguage.current = locale
+            for (name, phase) in phases {
+                if name != "idle" && name != "ready" && ProcessInfo.processInfo.environment["CAPYKO_SNAPSHOTS"] == nil {
+                    continue
+                }
+                let controls = UpdateSettings(phase: phase, automatic: .constant(name != "idle"),
+                                              check: { XCTFail() }, discard: { XCTFail() }, install: { XCTFail() })
+                let view = AboutContent(onWelcome: {}, controls: controls)
+                let host = NSHostingView(rootView: view)
+                XCTAssertLessThanOrEqual(host.fittingSize.height, 590)
+                XCTAssertLessThanOrEqual(host.fittingSize.width, 570)
+                if ProcessInfo.processInfo.environment["CAPYKO_SNAPSHOTS"] != nil {
+                    try await render(view, size: .init(width: 600, height: 590), dark: dark,
+                                     name: "update-\(locale.rawValue)-\(dark ? "dark" : "light")-\(name)")
+                }
+            }
+        }
+    }
+}
