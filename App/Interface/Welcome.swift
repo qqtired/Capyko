@@ -48,6 +48,7 @@ struct Welcome: View {
                 icon("keyboard")
                 title(tr("Как открыть панель", "Open the panel"))
                 shortcutStep
+                if AppUpdates.shared.available { UpdateConsent() }
             }
             Spacer(minLength: 0)
             HStack {

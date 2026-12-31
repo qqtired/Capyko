@@ -1,7 +1,8 @@
 # How Capyko handles your data
 
-Capyko stores clipboard history on this Mac. It has no accounts, analytics, cloud sync, remote logging or automatic updater. It is a menu-bar app outside the App Sandbox.
+Capyko stores clipboard history on this Mac. It has no accounts, analytics, cloud sync, remote logging or integrated AI service. It is a menu-bar app outside the App Sandbox.
 
+- Update checks are opt-in. If enabled, Capyko contacts GitHub once a day while running to check a signed release manifest. A manual check also contacts GitHub. GitHub receives ordinary network request metadata, including your IP address. Updates send no clipboard contents, account credentials, device identifier or system profile. Capyko verifies the publisher signature and archive digest, checks the application bundle and stages the update for normal quit. You can cancel a prepared update in Settings. The previous app bundle is retained as a hidden backup next to the installation.
 - The Release database is in `~/Library/Application Support/solutions.tired.Capyko/`. Debug uses `solutions.tired.Capyko.dev`. SQLite data, metadata, search indexes and exports do not have application-level encryption. Protect your macOS account and backups.
 - Clipboard polling runs every 250 ms while enabled, with additional checks at app switches and when opening the panel. Very rapid consecutive copies can replace each other before the next read. Source attribution uses the foreground app and available pasteboard markers. Exclusions and password-manager checks are best effort. Pause before handling sensitive data. Pausing or skipping affects Capyko only. Other software can still read the system clipboard.
 - A recording pause applies to that running profile. Timed pauses use a stored deadline. Items copied while paused are skipped when recording resumes.

@@ -31,6 +31,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         do {
             let instance = try Session(demo: demo)
             session = instance
+            if !demo { AppUpdates.shared.start() }
             instance.start()
         } catch {
             let alert = NSAlert(error: error)
@@ -57,5 +58,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         session?.stop()
+        AppUpdates.shared.finish()
     }
 }

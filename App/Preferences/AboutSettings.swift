@@ -3,6 +3,7 @@ import SwiftUI
 struct AboutSettings: View {
     let onWelcome: () -> Void
 
+    @State private var showingUpdates = false
     @State private var showingLicense = false
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
@@ -37,12 +38,17 @@ struct AboutSettings: View {
             }
             .controlSize(.large)
             .buttonBorderShape(.capsule)
+            if AppUpdates.shared.available {
+                Button(tr("Обновления…", "Updates…")) { showingUpdates = true }
+                    .padding(.top, 12)
+            }
             Spacer()
             Text(tr("Автор — \(Product.author)", "Created by \(Product.author)"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 25)
         }
+        .sheet(isPresented: $showingUpdates) { UpdateSettings() }
         .sheet(isPresented: $showingLicense) { LicenseSheet() }
     }
 

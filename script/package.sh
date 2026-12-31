@@ -35,5 +35,7 @@ fi
 ditto "$app" "$out/Capyko.app"
 hdiutil create -quiet -fs HFS+ -format UDZO -volname Capyko -srcfolder "$stage" "$out/Capyko.dmg"
 hdiutil verify "$out/Capyko.dmg" >/dev/null
-(cd "$out" && shasum -a 256 Capyko.dmg > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+# Only the application belongs in the signed automatic update payload.
+ditto -c -k --keepParent "$app" "$out/Capyko.zip"
+(cd "$out" && shasum -a 256 Capyko.dmg Capyko.zip > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 printf 'Local ad-hoc build in %s\n' "$out"
