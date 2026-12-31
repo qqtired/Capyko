@@ -41,6 +41,10 @@ final class CardArtwork {
         return cache
     }()
 
+    @MainActor static func forget(_ ids: Set<UUID>) {
+        for id in ids { cache.removeObject(forKey: id as NSUUID) }
+    }
+
     @MainActor static func resolve(_ key: Key, load: () async throws -> ClipContent) async -> CardArtwork? {
         guard key.kind != .link || key.fetchLinks else { return nil }
         if let hit = cache.object(forKey: key.id as NSUUID), hit.key == key,

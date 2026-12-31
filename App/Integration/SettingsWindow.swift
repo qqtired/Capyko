@@ -22,7 +22,17 @@ struct AppearanceLayout {
 
     // Reserve space for the normal card strip. The settings form scrolls on
     // short displays, so no part of it has to sit underneath the floating panel.
-    static func frame(_ preferred: CGRect, above shelf: CGRect, in visible: CGRect) -> CGRect {
+    static func frame(_ preferred: CGRect, above shelf: CGRect, in visible: CGRect,
+                      position: ShelfPosition = .bottom) -> CGRect {
+        if position.isSide {
+            let left = position == .left ? shelf.maxX + 12 : visible.minX
+            let right = position == .right ? shelf.minX - 12 : visible.maxX
+            let width = min(preferred.width, max(1, right - left))
+            let height = min(preferred.height, visible.height)
+            return CGRect(x: min(max(left, preferred.minX), right - width),
+                          y: min(max(visible.minY, preferred.minY), visible.maxY - height),
+                          width: width, height: height)
+        }
         let bottom = shelf.maxY + 12
         let height = min(preferred.height, max(1, visible.maxY - bottom - 8))
         let width = min(preferred.width, visible.width)
@@ -35,12 +45,14 @@ struct AppearanceLayout {
 extension Session {
     func showSettings() {
         endTour(openHistory: false)
-        if appearanceLayout == nil { hideShelf(restore: false, immediate: true) }
+        if appearanceLayout == nil && !options.shelfPinned { hideShelf(restore: false, immediate: true) }
+        else { closePreview() }
         if let settings { settings.bringForward(); return }
         let window = UtilityWindow(tr("Настройки", "Settings"),
                                    content: PreferencesHost(session: self, options: options),
                                    size: .init(width: 940, height: 718), options: options, resizable: true)
         settings = window
+        if options.shelfPinned && model.isPresented { window.level = .floating }
         window.screenChanged = { [weak self] in self?.arrangeAppearancePreview() }
         window.didClose = { [weak self] in
             self?.settingsPage = .general
@@ -66,7 +78,7 @@ extension Session {
                 model.masked = options.hideDuringScreenSharing
                 model.open()
             }
-            panel.hidesOnDeactivate = true
+            panel.hidesOnDeactivate = !options.shelfPinned
             panel.companion = settings
             model.hints = options.showHints
             arrangeAppearancePreview()
@@ -79,7 +91,11 @@ extension Session {
             panel.companion = nil
             panel.hidesOnDeactivate = false
             model.hints = false
-            if !layout.shelfWasOpen { hideShelf(restore: false, immediate: true) }
+            if !layout.shelfWasOpen && !options.shelfPinned { hideShelf(restore: false, immediate: true) }
+            else if model.isPresented, let screen = panel.screen {
+                panel.align(options: options, on: screen)
+                if !offline && !layout.shelfWasOpen { observeOutside() }
+            }
             settings.minSize = layout.minimum
             settings.setFrame(settings.constrainFrameRect(layout.previousFrame, to: settings.screen), display: true)
         }
@@ -88,10 +104,11 @@ extension Session {
     func arrangeAppearancePreview(height: CGFloat? = nil) {
         guard let layout = appearanceLayout, let settings, let screen = settings.screen else { return }
         let area = screen.visibleFrame
-        let shelf = FloatingShelf.placement(visible: area,
-                                           height: height ?? options.shelfHeight, reserved: 330)
-        let frame = AppearanceLayout.frame(layout.previousFrame, above: shelf, in: area)
-        settings.minSize = CGSize(width: layout.minimum.width, height: min(layout.minimum.height, frame.height))
+        let position = options.shelfPosition
+        let shelf = FloatingShelf.placement(visible: area, height: height ?? options.shelfExtent,
+                                            reserved: position.isSide ? layout.minimum.width : 330, position: position)
+        let frame = AppearanceLayout.frame(layout.previousFrame, above: shelf, in: area, position: position)
+        settings.minSize = CGSize(width: min(layout.minimum.width, frame.width), height: min(layout.minimum.height, frame.height))
         if settings.frame != frame { settings.setFrame(frame, display: true) }
         let shelfPanel = samplePurpose == .appearance ? tour?.panel : panel
         if height == nil { shelfPanel?.align(options: options, on: screen) }

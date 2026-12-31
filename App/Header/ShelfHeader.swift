@@ -4,6 +4,8 @@ struct ShelfHeader: View {
     @ObservedObject var state: HeaderState
     @ObservedObject var recording: Options
     var barHeight: CGFloat = 64
+    var vertical = false
+    var reserveBack = false
     var learning = false
     var examples = false
     let save: (Board) async throws -> Void
@@ -19,29 +21,27 @@ struct ShelfHeader: View {
     @State private var reorderError: String?
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            if state.searching {
-                HeaderSearch(state: state, short: barHeight < 60)
-                    .anchorPreference(key: TourTargets.self, value: .bounds) { learning ? [.search: $0] : [:] }
-                    .frame(maxWidth: .infinity)
-            } else {
-                boardStrip.padding(.horizontal, max(examples ? 156 : 0, recording.pauseUntil == nil ? 144 : 182))
-            }
-            HStack(spacing: 6) {
-                if !learning && (!examples || recording.wasWelcomed) {
-                    RecordingButton(options: recording)
+        Group {
+            if vertical {
+                VStack(spacing: 4) {
+                    actions.padding(.leading, reserveBack ? 32 : 0)
+                    navigation.frame(height: 40)
                 }
-                ShelfIconButton(symbol: "gearshape", label: tr("Настройки", "Settings"), action: settings)
-                    .accessibilityIdentifier("shelf.settings")
-                ShelfIconButton(symbol: "power", label: tr("Завершить \(Product.name)", "Quit \(Product.name)"),
-                                destructive: true, action: quit)
-                    .accessibilityIdentifier("shelf.quit")
+                .padding(.horizontal, 12)
+            } else {
+                GeometryReader { space in
+                    let base: CGFloat = toolsAvailable ? 262 : 186
+                    let margin: CGFloat = learning ? 144 : recording.pauseUntil == nil ? base : base + 40
+                    let inset = min(margin, max(0, space.size.width - margin - 276))
+                    ZStack(alignment: .trailing) {
+                        navigation.padding(.leading, inset).padding(.trailing, margin)
+                        actions
+                    }
+                    .frame(height: barHeight)
+                }
+                .padding(.horizontal, 24)
             }
-            .opacity(learning ? 0 : 1)
-            .allowsHitTesting(!learning)
-            .accessibilityHidden(learning)
         }
-        .padding(.horizontal, 24)
         .frame(height: barHeight)
         // A new board can originate from a card menu while the tab strip is offscreen or hidden.
         .popover(isPresented: editorBinding(for: nil), arrowEdge: .top) { editor }
@@ -49,6 +49,50 @@ struct ShelfHeader: View {
                isPresented: Binding(get: { reorderError != nil }, set: { if !$0 { reorderError = nil } })) {
             Button(tr("Закрыть", "Close")) { reorderError = nil }
         } message: { Text(reorderError ?? "") }
+    }
+
+    @ViewBuilder private var navigation: some View {
+        if state.searching {
+            HeaderSearch(state: state, short: barHeight < 60)
+                .anchorPreference(key: TourTargets.self, value: .bounds) { learning ? [.search: $0] : [:] }
+                .frame(maxWidth: .infinity)
+        } else {
+            boardStrip
+        }
+    }
+
+    private var toolsAvailable: Bool { Session.active?.options === recording }
+
+    private var actions: some View {
+        HStack(spacing: vertical ? 2 : 6) {
+            if !learning && (!examples || recording.wasWelcomed) {
+                if toolsAvailable {
+                    ShelfIconButton(symbol: "text.bubble", label: tr("Сниппеты", "Snippets")) {
+                        NotificationCenter.default.post(name: Notification.Name("Capyko.showSnippets"), object: nil)
+                    }
+                    .accessibilityIdentifier("shelf.snippets")
+                    ShelfIconButton(symbol: "lock.shield", label: tr("Защищённые доски", "Protected Boards")) {
+                        NotificationCenter.default.post(name: Notification.Name("Capyko.showVault"), object: nil)
+                    }
+                    .accessibilityIdentifier("shelf.vault")
+                }
+                ShelfIconButton(symbol: recording.shelfPinned ? "pin.fill" : "pin",
+                                label: recording.shelfPinned ? tr("Открепить панель", "Unpin panel") :
+                                    tr("Закрепить панель", "Pin panel"), selected: recording.shelfPinned) {
+                    recording.shelfPinned.toggle()
+                }
+                .accessibilityIdentifier("shelf.pin")
+                RecordingButton(options: recording, compact: vertical)
+            }
+            ShelfIconButton(symbol: "gearshape", label: tr("Настройки", "Settings"), action: settings)
+                .accessibilityIdentifier("shelf.settings")
+            ShelfIconButton(symbol: "power", label: tr("Завершить \(Product.name)", "Quit \(Product.name)"),
+                            destructive: true, action: quit)
+                .accessibilityIdentifier("shelf.quit")
+        }
+        .opacity(learning ? 0 : 1)
+        .allowsHitTesting(!learning)
+        .accessibilityHidden(learning)
     }
 
     private var boardStrip: some View {
@@ -129,7 +173,7 @@ struct ShelfHeader: View {
             if state.query.board == board.id { edit() } else { state.switchBoard(board.id) }
         }
         return BoardButton(board: board, selected: state.query.board == board.id,
-                           activate: activate, edit: edit, begin: {
+                           activate: activate, edit: edit, protectID: toolsAvailable ? board.id : nil, begin: {
             if !pending { state.drag = BoardDrag(id: board.id, original: state.boards.map(\.id), widths: widths) }
         }, move: { delta in
             if state.drag?.id == board.id { state.drag?.distance = delta }
@@ -188,6 +232,7 @@ private struct BoardButton: View {
     let selected: Bool
     let activate: () -> Void
     let edit: () -> Void
+    let protectID: UUID?
     let begin: () -> Void
     let move: (CGFloat) -> Void
     let finish: (Bool) -> Void
@@ -202,7 +247,7 @@ private struct BoardButton: View {
         .background(Color.accentColor.opacity(targeted ? 0.20 : 0), in: Capsule())
         .overlay {
             if targeted { Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5) }
-            BoardSurface(activate: activate, edit: edit, begin: begin, move: move, finish: finish,
+            BoardSurface(activate: activate, edit: edit, protectID: protectID, begin: begin, move: move, finish: finish,
                          file: file, targeted: $targeted)
         }
         .help(board.name)
@@ -242,6 +287,7 @@ private struct ShelfIconButton: View {
     let symbol: String
     let label: String
     var destructive = false
+    var selected = false
     let action: () -> Void
     @State private var hovered = false
 
@@ -250,14 +296,16 @@ private struct ShelfIconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium))
                 .frame(width: 32, height: 32)
-                .foregroundStyle(destructive && hovered ? Color.red : Color.primary)
+                .foregroundStyle(selected ? Color.accentColor : destructive && hovered ? Color.red : Color.primary)
                 .background {
-                    Circle().fill((destructive ? Color.red : Color.primary).opacity(hovered ? 0.12 : 0))
+                    Circle().fill(selected ? Color.accentColor.opacity(hovered ? 0.22 : 0.14)
+                                  : (destructive ? Color.red : Color.primary).opacity(hovered ? 0.12 : 0))
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .help(label)
         .onHover { hovered = $0 }
     }
@@ -265,6 +313,7 @@ private struct ShelfIconButton: View {
 
 struct RecordingButton: View {
     @ObservedObject var options: Options
+    var compact = false
     @State private var hovered = false
 
     private var label: String {
@@ -280,7 +329,7 @@ struct RecordingButton: View {
                 HStack(spacing: 5) {
                     Image(systemName: options.paused ? "play.fill" : "pause.fill")
                         .font(.system(size: 13, weight: .semibold))
-                    if let end = options.pauseUntil {
+                    if !compact, let end = options.pauseUntil {
                         Text(timerInterval: Date.distantPast...end, countsDown: true)
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .frame(width: 36)

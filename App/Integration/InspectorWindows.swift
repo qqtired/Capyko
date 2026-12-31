@@ -67,14 +67,9 @@ extension Session {
         guard let preview, let screen = panel.screen else { return }
         let available = screen.visibleFrame
         let big = model.primary?.kind == .image
-        let width = min(big ? 900 : 650, available.width - 20)
-        let space = available.maxY - panel.frame.maxY - 22
-        let height = min(big ? 650 : 430, max(320, space))
-        let anchor = model.primaryPosition.flatMap { $0.id == previewID ? panel.frame.minX + $0.midX : nil }
-        let x = (anchor ?? (preview.isVisible ? preview.frame.midX : panel.frame.midX)) - width / 2
-        let frame = CGRect(x: min(max(available.minX + 10, x), available.maxX - width - 10),
-                           y: min(panel.frame.maxY + 12, available.maxY - height - 10),
-                           width: width, height: height)
+        let anchor = model.primaryPosition.flatMap { $0.id == previewID ? $0.center : nil }
+        let frame = Self.previewFrame(panel: panel.frame, position: options.shelfPosition, visible: available,
+                                      anchor: anchor, big: big)
         guard preview.frame != frame else { return }
         if model.lesson != nil, preview.isVisible, !options.reduceMotion,
            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -86,6 +81,25 @@ extension Session {
         } else {
             preview.setFrame(frame, display: true)
         }
+    }
+
+    nonisolated static func previewFrame(panel: CGRect, position: ShelfPosition, visible: CGRect,
+                                         anchor: CGPoint?, big: Bool) -> CGRect {
+        let bounds = visible.insetBy(dx: 10, dy: 10)
+        let width = min(big ? 900 : 650, bounds.width)
+        let height = min(big ? 650 : 430, bounds.height)
+        if position.isSide {
+            let left = position == .left ? panel.maxX + 12 : bounds.minX
+            let right = position == .right ? panel.minX - 12 : bounds.maxX
+            let w = min(width, max(1, right - left))
+            let y = panel.maxY - (anchor?.y ?? panel.height / 2) - height / 2
+            return CGRect(x: position == .left ? left : right - w,
+                          y: min(max(bounds.minY, y), bounds.maxY - height), width: w, height: height)
+        }
+        let x = panel.minX + (anchor?.x ?? panel.width / 2) - width / 2
+        let h = min(height, max(320, bounds.maxY - panel.maxY - 12))
+        return CGRect(x: min(max(bounds.minX, x), bounds.maxX - width),
+                      y: min(panel.maxY + 12, bounds.maxY - h), width: width, height: h)
     }
 
     private func presentTool<V: View>(_ title: String, size: CGSize, content: V) {

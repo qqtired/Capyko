@@ -8,6 +8,10 @@ final class Session: NSObject, ObservableObject {
     let demo: Bool
     let options: Options
     let library: ClipLibrary
+    let snippets: SnippetController
+    let vault: VaultStore
+    var snippetWindow: UtilityWindow?
+    var protectedWindow: VaultWindow?
     let imageText: ImageTextIndex
     let transfer: ClipTransfer
     let shortcuts: ShortcutCenter
@@ -52,7 +56,8 @@ final class Session: NSObject, ObservableObject {
     private var oldExpiry: Expiry?
     private var oldCount = 0
     private var previousLanguage: AppLanguage?
-    private var oldHeight: CGFloat?
+    private var oldExtent: CGFloat?
+    private var oldPosition: ShelfPosition?
     private var started = false
     private var running = false
     private var lastRecord: Task<Void, Never>?
@@ -66,11 +71,13 @@ final class Session: NSObject, ObservableObject {
         return root.appendingPathComponent(Bundle.main.bundleIdentifier ?? "solutions.tired.Capyko", isDirectory: true)
     }
 
-    init(demo: Bool, testingBoard: NSPasteboard? = nil) throws {
+    init(demo: Bool, testingBoard: NSPasteboard? = nil, testingVault: VaultStore? = nil) throws {
         self.demo = demo
         let defaults = demo ? UserDefaults(suiteName: "demo-\(UUID().uuidString)")! : .standard
         let directory = demo ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) : try Self.directory()
         options = Options(store: defaults)
+        snippets = SnippetController(store: defaults)
+        vault = (demo ? testingVault : nil) ?? VaultStore(directory: directory)
         library = try ClipLibrary(directory: directory)
         imageText = ImageTextIndex(library: library)
         model = ShelfModel(library: library, preferences: defaults)
@@ -131,14 +138,25 @@ final class Session: NSObject, ObservableObject {
             .sink { [weak self] _ in self?.options.resumeIfDue() }
             .store(in: &observers)
         if self.offline { return }
+        // While pinned, each return to the panel can originate in a different app.
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .sink { [weak self] notification in
+                guard let self, self.options.shelfPinned, self.model.isPresented || self.samplePurpose == .empty,
+                      let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.processIdentifier != getpid() else { return }
+                self.destination = app
+            }.store(in: &observers)
         localKeys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown,.flagsChanged,.scrollWheel,.leftMouseDown,.rightMouseDown]) { [weak self] event in
             self?.handle(event) == true ? nil : event
         }
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in
-                guard let self, self.model.isPresented, let screen = self.panel.screen ?? NSScreen.atPointer else { return }
+                guard let self else { return }
                 if self.appearanceLayout != nil { self.arrangeAppearancePreview(); return }
-                self.panel.align(options: self.options, on: screen)
+                let session = self.tour ?? self
+                guard session.model.isPresented, let screen = session.panel.screen ?? NSScreen.atPointer else { return }
+                session.panel.align(options: session.options, on: screen)
+                session.refreshPreview()
             }.store(in: &observers)
         if demo {
             installMainMenu()
@@ -159,6 +177,12 @@ final class Session: NSObject, ObservableObject {
         guard !running && !demo else { return }
         running = true
         Session.active = self
+        installToolObservers(in: &observers)
+        snippets.start { [weak self] bundle in
+            guard let self else { return true }
+            return self.options.paused || self.vault.isUnlocked || self.vault.isUnlocking ||
+                ClipTransfer.blocked(bundle, excluded: self.options.excluded)
+        }
         transfer.start()
         imageText.configure(enabled: options.searchImageText)
         imageIndex = Task(priority: .utility) { [weak self, library] in
@@ -185,6 +209,9 @@ final class Session: NSObject, ObservableObject {
         syncSamples()
         transfer.excluded = options.excluded
         transfer.paused = options.paused
+        if running { snippets.refresh() }
+        snippetWindow?.apply(options)
+        snippetWindow?.title = tr("Сниппеты", "Snippets")
         scheduleResume()
         if running { imageText.configure(enabled: options.searchImageText) }
         if !demo { control.configure(options.controlKeys && options.wasWelcomed) }
@@ -203,15 +230,22 @@ final class Session: NSObject, ObservableObject {
             settings?.title = tr("Настройки", "Settings")
             tool?.title = Product.name
         }
-        let resized = oldHeight != options.shelfHeight
+        let resized = oldExtent != options.shelfExtent || oldPosition != options.shelfPosition
+        let toolLevel: NSWindow.Level = options.shelfPinned && model.isPresented ? .floating : .normal
+        settings?.level = toolLevel
+        protectedWindow?.level = toolLevel
+        snippetWindow?.level = toolLevel
+        protectedWindow?.appearance = options.appearance.dark.flatMap { NSAppearance(named: $0 ? .darkAqua : .aqua) }
         if appearanceLayout != nil {
-            if resized { arrangeAppearancePreview() }
+            panel.hidesOnDeactivate = !options.shelfPinned
+            if resized { arrangeAppearancePreview(); refreshPreview() }
             if model.hints != options.showHints { model.hints = options.showHints }
         } else if model.isPresented && resized, let screen = panel.screen {
             panel.align(options: options, on: screen)
             refreshPreview()
         }
-        oldHeight = options.shelfHeight
+        oldExtent = options.shelfExtent
+        oldPosition = options.shelfPosition
         if oldExpiry != options.expiry || oldCount != options.maxCount {
             oldExpiry = options.expiry
             oldCount = options.maxCount
@@ -222,13 +256,16 @@ final class Session: NSObject, ObservableObject {
     func shelfResized(_ height: CGFloat, commit: Bool) {
         let shelf = tour?.panel ?? panel
         if appearanceLayout != nil {
-            arrangeAppearancePreview(height: shelf.frame.height)
+            arrangeAppearancePreview(height: shelf.extent)
         } else if samplePurpose == .welcome, let welcome, let screen = welcome.screen {
             let frame = AppearanceLayout.frame(welcome.frame, above: shelf.frame, in: screen.visibleFrame)
             if frame != welcome.frame { welcome.setFrame(frame, display: true) }
         }
         (tour ?? self).refreshPreview()
-        if commit, options.shelfHeight != height { options.shelfHeight = height }
+        if commit {
+            if shelf === tour?.panel && samplePurpose == .welcome { options.shelfHeight = height }
+            else if options.shelfExtent != height { options.shelfExtent = height }
+        }
     }
 
     func enforceRetention() async throws -> Int {
@@ -328,6 +365,11 @@ final class Session: NSObject, ObservableObject {
         started = false
         running = false
         archiveTask?.cancel()
+        snippets.stop()
+        snippetWindow?.close()
+        protectedWindow?.lock()
+        protectedWindow?.close()
+        vault.lock()
         transfer.stop()
         shortcuts.stop()
         control.configure(false)
@@ -364,6 +406,10 @@ final class Session: NSObject, ObservableObject {
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             guard let self, !NSApp.isActive, tool == nil, NSApp.modalWindow == nil,
                   appearanceLayout == nil, samplePurpose != .welcome, samplePurpose != .appearance else { return }
+            if options.shelfPinned, model.isPresented || samplePurpose == .empty {
+                (tour ?? self).closePreview()
+                return
+            }
             if let tour, tour.panel.isVisible { endTour(openHistory: false) }
             else if model.isPresented { hideShelf(restore: false) }
         }
@@ -400,7 +446,7 @@ final class Session: NSObject, ObservableObject {
         }
     }
 
-    private func observeOutside() {
+    func observeOutside() {
         removeOutside()
         let opened = ProcessInfo.processInfo.systemUptime
         outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
@@ -417,7 +463,8 @@ final class Session: NSObject, ObservableObject {
             deactivation?.cancel()
             return
         }
-        hideShelf(restore: false)
+        if options.shelfPinned { closePreview() }
+        else { hideShelf(restore: false) }
     }
 
     private func removeOutside() {
@@ -529,7 +576,9 @@ final class Session: NSObject, ObservableObject {
             return false
         }
         if event.type == .leftMouseDown || event.type == .rightMouseDown {
-            if let settings, event.window === settings, appearanceLayout == nil { hideShelf(restore: false) }
+            if let settings, event.window === settings, appearanceLayout == nil, !options.shelfPinned {
+                hideShelf(restore: false)
+            }
             return false
         }
         if event.type == .scrollWheel { return event.window === panel && panel.horizontalWheel(event) }
@@ -538,12 +587,14 @@ final class Session: NSObject, ObservableObject {
         if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
         // Live Text, selectable preview text and the field editor own copy while focused.
         if model.confirmation != nil {
-            return model.key(event, preview: preview != nil) { self.closePreview() }
+            return model.key(event, preview: preview != nil, vertical: options.shelfPosition.isSide) { self.closePreview() }
         }
         if window === preview {
             if model.lesson != nil { model.playback.takeControl() }
             switch Int(event.keyCode) {
             case kVK_Escape, kVK_Space: closePreview(); return true
+            case kVK_UpArrow, kVK_DownArrow:
+                if !options.shelfPosition.isSide || !event.modifierFlags.intersection([.command,.option,.shift,.control]).isEmpty { return false }
             case kVK_LeftArrow, kVK_RightArrow:
                 if !event.modifierFlags.intersection([.command,.option,.shift,.control]).isEmpty { return false }
             default: return false
@@ -553,6 +604,6 @@ final class Session: NSObject, ObservableObject {
             if Int(event.keyCode) == kVK_Escape { hideShelf(); return true }
             return false
         }
-        return model.key(event, preview: preview != nil) { self.closePreview() }
+        return model.key(event, preview: preview != nil, vertical: options.shelfPosition.isSide) { self.closePreview() }
     }
 }

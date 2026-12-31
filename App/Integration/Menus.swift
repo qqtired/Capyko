@@ -67,6 +67,8 @@ extension Session: NSMenuDelegate {
             add(tr("Настроить Capyko…", "Set up Capyko…"), "gearshape") { $0.showWelcome() }
         } else {
             add(tr("Открыть панель", "Open panel"), "rectangle.bottomthird.inset.filled", .shelf) { $0.hotkey(.shelf) }
+            add(tr("Сниппеты…", "Snippets…"), "text.bubble") { $0.showSnippets() }
+            add(tr("Защищённые доски…", "Protected Boards…"), "lock.shield") { $0.showProtectedBoards() }
             add(tr("Новая карточка…", "New card…"), "square.and.pencil") { $0.edit(nil) }
             add(queue.active ? tr("Закрыть очередь", "Close paste queue") : tr("Очередь вставки", "Paste queue"),
                 "list.number", .stack) { $0.queue.toggle() }

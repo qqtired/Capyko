@@ -43,6 +43,7 @@ struct BoardWidths: PreferenceKey {
 struct BoardSurface: NSViewRepresentable {
     let activate: () -> Void
     let edit: () -> Void
+    let protectID: UUID?
     let begin: () -> Void
     let move: (CGFloat) -> Void
     let finish: (Bool) -> Void
@@ -102,10 +103,21 @@ struct BoardSurface: NSViewRepresentable {
             let menu = NSMenu()
             menu.addItem(withTitle: tr("Изменить…", "Edit…"),
                          action: #selector(editBoard), keyEquivalent: "").target = self
+            if owner?.protectID != nil {
+                let item = menu.addItem(withTitle: tr("Защитить доску…", "Protect Board…"),
+                                        action: #selector(protectBoard), keyEquivalent: "")
+                item.image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: nil)
+                item.target = self
+            }
             NSMenu.popUpContextMenu(menu, with: event, for: self)
         }
 
         @objc private func editBoard() { owner?.edit() }
+
+        @objc private func protectBoard() {
+            guard let id = owner?.protectID else { return }
+            NotificationCenter.default.post(name: Notification.Name("Capyko.protectBoard"), object: id)
+        }
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
             guard sender.draggingSource != nil, sender.draggingSourceOperationMask.contains(.copy),

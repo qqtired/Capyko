@@ -17,12 +17,21 @@ struct AppearanceSettings: View {
             Toggle(tr("Показывать время копирования", "Show time copied"), isOn: $options.showTime)
         }
         Section(tr("Панель", "Panel")) {
-            LabeledContent(tr("Высота панели", "Panel height")) {
-                if options.shelfHeight > 0 {
-                    Text("\(Int(options.shelfHeight)) pt").monospacedDigit().foregroundStyle(.secondary)
-                    Button(tr("Сбросить", "Reset")) { options.shelfHeight = 0 }
+            Picker(tr("Расположение", "Position"), selection: $options.shelfPosition) {
+                ForEach(ShelfPosition.allCases, id: \.self) { position in
+                    Text(position.title).tag(position)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings.shelfPosition")
+            LabeledContent(options.shelfPosition.isSide ? tr("Ширина панели", "Panel width") :
+                            tr("Высота панели", "Panel height")) {
+                if options.shelfExtent > 0 {
+                    Text("\(Int(min(9999, options.shelfExtent))) pt").monospacedDigit().foregroundStyle(.secondary)
+                    Button(tr("Сбросить", "Reset")) { options.shelfExtent = 0 }
                 } else {
-                    Text(tr("Потяните за верхний край панели", "Drag the top edge of the panel"))
+                    Text(options.shelfPosition.isSide ? tr("Потяните за внутренний край панели", "Drag the inner edge of the panel") :
+                         tr("Потяните за верхний край панели", "Drag the top edge of the panel"))
                         .foregroundStyle(.secondary)
                 }
             }

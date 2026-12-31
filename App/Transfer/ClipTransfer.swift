@@ -233,7 +233,7 @@ final class ClipTransfer {
         "com.sinew.", "com.markmcguill.strongbox"
     ]
 
-    private static func blocked(_ bundle: String?, excluded: Set<String>) -> Bool {
+    static func blocked(_ bundle: String?, excluded: Set<String>) -> Bool {
         guard let bundle = bundle?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
         return excluded.contains { $0.lowercased() == bundle } || passwordManagers.contains { bundle.hasPrefix($0) }
     }
@@ -322,18 +322,31 @@ final class ClipTransfer {
 
     @discardableResult
     func write(_ contents: [ClipContent], plain: Bool, expecting: Int? = nil, transient: Bool = false) throws -> Int {
+        try publish(contents, plain: plain, expecting: expecting, transient: transient, confidential: false)
+    }
+
+    /// Keep a normal paste available on this Mac, but never feed it through
+    /// history, manual capture, clipboard conversions, or Universal Clipboard.
+    @discardableResult
+    func writeProtected(_ content: ClipContent) throws -> Int {
+        try publish([content], plain: false, expecting: nil, transient: true, confidential: true)
+    }
+
+    private func publish(_ contents: [ClipContent], plain: Bool, expecting: Int?,
+                         transient: Bool, confidential: Bool) throws -> Int {
         let previous = board.changeCount
         guard expecting == nil || previous == expecting else { throw TransferFailure.changed }
         let items = try Self.prepare(contents, plain: plain, dragging: false)
         if transient {
             for item in items {
-                guard item.setData(Data(), forType: .init("org.nspasteboard.TransientType")) else {
+                guard item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
+                      !confidential || item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")) else {
                     throw TransferFailure.write
                 }
             }
         }
         guard board.changeCount == previous else { throw TransferFailure.changed }
-        let count = board.clearContents()
+        let count = confidential ? board.prepareForNewContents(with: [.currentHostOnly]) : board.clearContents()
         guard board.changeCount == count else { throw TransferFailure.changed }
         ignored = count
         seen = count

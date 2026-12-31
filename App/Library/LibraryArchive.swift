@@ -80,7 +80,11 @@ extension ClipLibrary {
     func exportArchive(to url: URL) throws {
         let target = url.resolvingSymlinksInPath().standardizedFileURL.path
         let database = databaseURL.resolvingSymlinksInPath().standardizedFileURL.path
-        guard url.isFileURL, ![database, database + "-wal", database + "-shm"].contains(target) else {
+        let vault = databaseURL.deletingLastPathComponent().appendingPathComponent("Vault.bin")
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        guard url.isFileURL, ![database, database + "-wal", database + "-shm", vault].contains(where: {
+            $0.caseInsensitiveCompare(target) == .orderedSame
+        }) else {
             throw LibraryError.write
         }
 

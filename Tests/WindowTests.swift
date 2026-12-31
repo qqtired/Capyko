@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 import XCTest
+import CryptoKit
 @testable import Capyko
 
 /// AppKit renders only synthetic clips into offscreen windows. No accessibility
@@ -1151,5 +1152,37 @@ extension WindowTests {
         draft.values = ["name": "Ellis", "day": "Saturday"]
         try await render(TemplateEntry(draft: draft), size: CGSize(width: 520, height: 390), dark: true, name: "readme-reply")
         model.close()
+    }
+}
+
+extension WindowTests {
+    func testToolsFitAlongsideThePinnedShelf() async throws {
+        let session = try Session(demo: true)
+        let language = AppLanguage.current
+        let active = Session.active
+        session.start(offline: true)
+        defer { session.stop(); AppLanguage.current = language; Session.active = active }
+        session.options.language = .ru
+        session.options.wasWelcomed = true
+        session.options.shelfPinned = true
+        Session.active = session
+        let vault = VaultStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                               authenticate: {}, loadKey: { _ in SymmetricKey(size: .bits256) })
+        try await vault.unlock()
+        let id = try vault.createBoard(name: "Личное")
+        try vault.add(.init(kind: .text, text: "Синий дом у маяка"), to: id, title: "Заметка о поездке")
+        let page = VaultPage(store: vault, copy: { _ in false }, lock: {}, move: nil)
+        try await render(page, size: .init(width: 720, height: 440), dark: false, name: "protected")
+        vault.lock()
+        try session.snippets.save(.example)
+        try await render(SnippetPage(controller: session.snippets, options: session.options),
+                         size: .init(width: 715, height: 480), dark: false, name: "snippets")
+        session.model.header.boards = [Board(name: "Проекты"), Board(name: "Идеи")]
+        for edge in [ShelfPosition.right, .bottom] {
+            session.options.shelfPosition = edge
+            let content = ShelfView(model: session.model, options: session.options)
+            let size: CGSize = edge.isSide ? .init(width: 274, height: 700) : .init(width: 1014, height: 300)
+            try await render(content, size: size, dark: true, name: "tools-" + edge.rawValue)
+        }
     }
 }

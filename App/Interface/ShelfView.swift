@@ -6,6 +6,15 @@ struct ShelfView: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
 
+    private var vertical: Bool { options.shelfPosition.isSide }
+    private var resizeAlignment: Alignment {
+        switch options.shelfPosition {
+        case .bottom: .top
+        case .left: .trailing
+        case .right: .leading
+        }
+    }
+
     var body: some View {
         Group {
             if model.masked {
@@ -15,22 +24,27 @@ struct ShelfView: View {
                     Text(tr("При демонстрации экрана открытые карточки будут видны другим.",
                             "Anyone watching your screen will see the cards you reveal."))
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 12) {
+                    let layout = vertical ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
                         Button(tr("Настройки…", "Settings…")) { model.perform?(.settings) }
                         Button(tr("Показать до закрытия", "Reveal until closed")) { model.masked = false }
                             .buttonStyle(.borderedProminent)
                     }
                 }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
             } else {
                 GeometryReader { bounds in
-                    contents(ShelfMetrics(height: bounds.size.height))
+                    contents(ShelfMetrics(height: bounds.size.height, sideWidth: vertical ? bounds.size.width : nil))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) {
+        .overlay(alignment: resizeAlignment) {
             if model.lesson == nil || model.lesson == .examples {
-                ShelfResizeEdge().frame(height: 12).padding(.horizontal, 22)
+                ShelfResizeEdge(position: options.shelfPosition)
+                    .frame(width: vertical ? 12 : nil, height: vertical ? nil : 12)
+                    .padding(vertical ? .vertical : .horizontal, 22)
             }
         }
         .allowsHitTesting(model.confirmation == nil)
@@ -106,11 +120,12 @@ struct ShelfView: View {
                 }
                 .controlSize(.large)
             }
-            .frame(width: 318)
+            .frame(maxWidth: 318)
             .padding(22)
             .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 23))
             .overlay(RoundedRectangle(cornerRadius: 23).strokeBorder(.primary.opacity(0.12)))
             .shadow(color: .black.opacity(0.23), radius: 18, y: 5)
+            .padding(.horizontal, 12)
             .accessibilityElement(children: .contain)
         }
         .transition(.opacity)
@@ -119,7 +134,9 @@ struct ShelfView: View {
     private func contents(_ metrics: ShelfMetrics) -> some View {
         VStack(spacing: 0) {
             ShelfHeader(state: model.header, recording: model.recordingOptions ?? options,
-                        barHeight: metrics.header, learning: model.lesson != nil && model.lesson != .examples,
+                        barHeight: metrics.header, vertical: vertical,
+                        reserveBack: model.hasReturn || model.lesson == .examples,
+                        learning: model.lesson != nil && model.lesson != .examples,
                         examples: model.lesson == .examples, save: { board in
                 try await model.boardChange { library in
                     try await library.save(board)
@@ -136,24 +153,28 @@ struct ShelfView: View {
                 model.file(ids, board: board, open: true)
             }, settings: { model.perform?(.settings) }, quit: { model.requestQuit() })
             .frame(height: metrics.header)
-            .overlay(alignment: .leading) {
+            .overlay(alignment: vertical ? .topLeading : .leading) {
                 if model.lesson == .examples {
                     Button { model.requestExampleRemoval() } label: {
                         Label(tr("Удалить примеры", "Remove examples"), systemImage: "trash")
+                            .labelStyle(ShelfNavigationLabel(vertical: vertical))
                             .font(.callout.weight(.medium))
-                            .padding(.horizontal, 12).frame(height: 30)
+                            .padding(.horizontal, vertical ? 6 : 12).frame(height: 30)
                             .background(.primary.opacity(0.08), in: Capsule())
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .padding(.leading, 18)
+                    .padding(.leading, vertical ? 12 : 18)
+                    .padding(.top, vertical ? 10 : 0)
                     .accessibilityIdentifier("shelf.removeExamples")
                 } else if model.hasReturn {
                     Button { model.goBack() } label: {
                         Label(tr("К результатам", "Back to results"), systemImage: "arrow.uturn.backward")
+                            .labelStyle(ShelfNavigationLabel(vertical: vertical))
                     }
                     .buttonStyle(.borderless)
-                    .padding(.leading, 24)
+                    .padding(.leading, vertical ? 16 : 24)
+                    .padding(.top, vertical ? 16 : 0)
                 }
             }
             .zIndex(2)
@@ -167,11 +188,13 @@ struct ShelfView: View {
                 placeholder
             } else {
                 row(metrics)
+                    .padding(.bottom, vertical && model.hints && options.showHints ? 20 : 0)
             }
         }
         .overlay(alignment: .bottom) {
             if model.hints && options.showHints && (model.lesson == nil || model.lesson == .examples) && !model.cards.isEmpty {
-                Text(tr("↵  Копировать     ⌥↵  Только текст     Пробел  Просмотр     ⌘E  Изменить     ⌘F  Поиск     ⌘N  Создать",
+                Text(vertical ? tr("↵  Копировать    Пробел  Просмотр", "↵  Copy    Space  Preview") :
+                        tr("↵  Копировать     ⌥↵  Только текст     Пробел  Просмотр     ⌘E  Изменить     ⌘F  Поиск     ⌘N  Создать",
                         "↵  Copy     ⌥↵  Plain text     Space  Preview     ⌘E  Edit     ⌘F  Search     ⌘N  New"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -218,6 +241,8 @@ struct ShelfView: View {
                 }
             }
         }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, vertical ? 18 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 30)
     }
@@ -227,47 +252,17 @@ struct ShelfView: View {
             ? model.cards.first { !$0.isFavorite(in: model.query.board) }?.id : nil
         let folded = model.favoritesCollapsed && model.favoriteCount > 0
         return ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) {
-                    if folded {
-                        FavoritesHandle(model: model, metrics: metrics, collapsed: true)
-                            .padding(.trailing, max(15, metrics.gap * 0.65))
-                            .id("foldedFavorites")
-                        if model.cards.isEmpty && !model.loading {
-                            Text(tr("Избранное свёрнуто", "Favorites are collapsed"))
-                                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
-                        }
-                    }
-                    ForEach(model.cards) { card in
-                        ShelfCard(model: model, options: options, card: card, side: metrics.side)
-                            .allowsHitTesting(model.lesson == nil || model.lesson == .examples)
-                            .overlay {
-                                if model.lesson != nil && model.lesson != .examples {
-                                    Color.clear.contentShape(Rectangle())
-                                        .onTapGesture {
-                                            model.playback.takeControl()
-                                            model.click(card, modifiers: [], count: 1, singleClick: false)
-                                        }
-                                }
-                            }
-                            .padding(.leading, card.id == split ? metrics.favoritesGap :
-                                     (card.id == model.cards.first?.id ? 0 : metrics.gap))
-                            .overlay(alignment: .leading) {
-                                if card.id == split {
-                                    FavoritesHandle(model: model, metrics: metrics, collapsed: false)
-                                }
-                            }
-                            .padding(.vertical, 7)
-                            .id(card.id)
-                            .onAppear { model.reached(card) }
-                    }
-                    if model.canFold && !folded && split == nil && model.favoriteCount > 0 {
-                        FavoritesHandle(model: model, metrics: metrics, collapsed: false)
-                    }
+            ScrollView(vertical ? .vertical : .horizontal) {
+                if vertical {
+                    LazyVStack(spacing: 0) { cards(metrics, split: split, folded: folded) }
+                        .padding(.top, 8).padding(.bottom, 22)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    LazyHStack(spacing: 0) { cards(metrics, split: split, folded: folded) }
+                        .padding(.horizontal, metrics.edge)
+                        .padding(.top, metrics.top)
+                        .padding(.bottom, max(10, metrics.height - metrics.header - metrics.side - metrics.top - 16))
                 }
-                .padding(.horizontal, metrics.edge)
-                .padding(.top, metrics.top)
-                .padding(.bottom, max(10, metrics.height - metrics.header - metrics.side - metrics.top - 16))
             }
             .scrollIndicators(.hidden)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -282,6 +277,52 @@ struct ShelfView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func cards(_ metrics: ShelfMetrics, split: UUID?, folded: Bool) -> some View {
+        if folded {
+            FavoritesHandle(model: model, metrics: metrics, collapsed: true)
+                .padding(vertical ? .bottom : .trailing, max(15, metrics.gap * 0.65))
+                .id("foldedFavorites")
+            if model.cards.isEmpty && !model.loading {
+                Text(tr("Избранное свёрнуто", "Favorites are collapsed"))
+                    .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
+            }
+        }
+        ForEach(model.cards) { card in
+            ShelfCard(model: model, options: options, card: card, side: metrics.side)
+                .allowsHitTesting(model.lesson == nil || model.lesson == .examples)
+                .overlay {
+                    if model.lesson != nil && model.lesson != .examples {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture {
+                                model.playback.takeControl()
+                                model.click(card, modifiers: [], count: 1, singleClick: false)
+                            }
+                    }
+                }
+                .padding(vertical ? .top : .leading, card.id == split ? metrics.favoritesGap :
+                         (card.id == model.cards.first?.id ? 0 : metrics.gap))
+                .overlay(alignment: vertical ? .top : .leading) {
+                    if card.id == split {
+                        FavoritesHandle(model: model, metrics: metrics, collapsed: false)
+                    }
+                }
+                .padding(.vertical, 7)
+                .id(card.id)
+                .onAppear { model.reached(card) }
+        }
+        if model.canFold && !folded && split == nil && model.favoriteCount > 0 {
+            FavoritesHandle(model: model, metrics: metrics, collapsed: false)
+        }
+    }
+}
+
+private struct ShelfNavigationLabel: LabelStyle {
+    let vertical: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if vertical { Label(configuration).labelStyle(.iconOnly) }
+        else { Label(configuration).labelStyle(.titleAndIcon) }
     }
 }
 
@@ -298,7 +339,8 @@ private struct FavoritesHandle: View {
 
     var body: some View {
         Button(action: model.toggleFavorites) {
-            VStack(spacing: 6) {
+            let layout = metrics.vertical ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+            layout {
                 Image(systemName: "star.fill")
                     .font(.system(size: collapsed ? 13 : 10))
                     .frame(height: collapsed ? 16 : 12)
@@ -308,16 +350,18 @@ private struct FavoritesHandle: View {
                         .font(.system(size: 12, weight: .semibold).monospacedDigit())
                         .lineLimit(1).minimumScaleFactor(0.7)
                 } else {
-                    Capsule().fill(Color.secondary.opacity(0.65)).frame(width: 1)
+                    Capsule().fill(Color.secondary.opacity(0.65))
+                        .frame(width: metrics.vertical ? nil : 1, height: metrics.vertical ? 1 : nil)
                 }
             }
-            .padding(.vertical, 6)
-            .frame(width: metrics.favoritesGap, height: metrics.side)
+            .padding(metrics.vertical ? .horizontal : .vertical, 6)
+            .frame(width: metrics.vertical ? metrics.side : metrics.favoritesGap,
+                   height: metrics.vertical ? metrics.favoritesGap : metrics.side)
             .background {
                 if collapsed || hovering {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color.primary.opacity(hovering ? 0.12 : 0.07))
-                        .padding(.horizontal, collapsed ? 0 : 6)
+                        .padding(metrics.vertical ? .vertical : .horizontal, collapsed ? 0 : 6)
                 }
             }
             .contentShape(Rectangle())
@@ -360,11 +404,11 @@ private struct ShelfCard: View {
                 return [:]
             }
             .background { CardInput(model: model, card: card, singleClick: options.singleClick) }
-            .onGeometryChange(for: CGFloat?.self) { geometry in
-                primary ? geometry.frame(in: .named("shelf")).midX : nil
-            } action: { midX in
-                guard let midX, model.selection.primary == card.id else { return }
-                model.primaryPosition = (card.id, midX)
+            .onGeometryChange(for: CGRect?.self) { geometry in
+                primary ? geometry.frame(in: .named("shelf")) : nil
+            } action: { rect in
+                guard let rect, model.selection.primary == card.id else { return }
+                model.primaryPosition = (card.id, CGPoint(x: rect.midX, y: rect.midY))
                 model.primaryChanged?()
             }
             .overlay {

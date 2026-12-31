@@ -6,6 +6,35 @@ enum DisplayMode: String, CaseIterable {
     var dark: Bool? { scheme.map { $0 == .dark } }
 }
 
+enum ShelfPosition: String, CaseIterable {
+    case bottom, left, right
+
+    var isSide: Bool { self != .bottom }
+    var title: String {
+        switch self {
+        case .bottom: tr("Снизу", "Bottom")
+        case .left: tr("Слева", "Left")
+        case .right: tr("Справа", "Right")
+        }
+    }
+
+    func resizeCoordinate(_ point: CGPoint) -> CGFloat {
+        switch self {
+        case .bottom: point.y
+        case .left: point.x
+        case .right: -point.x
+        }
+    }
+
+    func shifted(_ frame: CGRect, outward points: CGFloat) -> CGPoint {
+        switch self {
+        case .bottom: CGPoint(x: frame.minX, y: frame.minY - points)
+        case .left: CGPoint(x: frame.minX - points, y: frame.minY)
+        case .right: CGPoint(x: frame.minX + points, y: frame.minY)
+        }
+    }
+}
+
 enum Expiry: String, CaseIterable {
     case day, week, month, quarter, forever
 
@@ -31,6 +60,16 @@ final class Options: ObservableObject {
 
     @Published var language: AppLanguage { didSet { AppLanguage.current = language; set("language", language.rawValue) } }
     @Published var appearance: DisplayMode { didSet { set("appearance", appearance.rawValue) } }
+    @Published var shelfPosition: ShelfPosition { didSet { set("shelfPosition", shelfPosition.rawValue) } }
+    @Published var shelfPinned: Bool { didSet { set("shelfPinned", shelfPinned) } }
+    @Published var shelfWidth: CGFloat { didSet { set("shelfWidth", Double(shelfWidth)) } }
+    var shelfExtent: CGFloat {
+        get { shelfPosition.isSide ? shelfWidth : shelfHeight }
+        set {
+            if shelfPosition.isSide { shelfWidth = newValue }
+            else { shelfHeight = newValue }
+        }
+    }
     /// Zero uses the default height. Smaller screens constrain the window, not this preference.
     @Published var shelfHeight: CGFloat { didSet { set("shelfHeight", Double(shelfHeight)) } }
     @Published var showSource: Bool { didSet { set("showSource", showSource) } }
@@ -84,6 +123,10 @@ final class Options: ObservableObject {
         store.register(defaults: ["showSource": true, "showTime": true, "showHints": true, "promote": true])
         language = AppLanguage(rawValue: store.string(forKey: "language") ?? "") ?? .system
         appearance = DisplayMode(rawValue: store.string(forKey: "appearance") ?? "") ?? .system
+        shelfPosition = ShelfPosition(rawValue: store.string(forKey: "shelfPosition") ?? "") ?? .bottom
+        shelfPinned = store.bool(forKey: "shelfPinned")
+        let width = store.double(forKey: "shelfWidth")
+        shelfWidth = width.isFinite && width > 0 ? CGFloat(width) : 0
         let savedHeight = store.double(forKey: "shelfHeight")
         let legacyCompact = store.bool(forKey: "compact")
         let height = savedHeight.isFinite && savedHeight > 0 ? savedHeight : (legacyCompact ? 266 : 0)

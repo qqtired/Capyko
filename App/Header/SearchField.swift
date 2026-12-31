@@ -142,7 +142,7 @@ struct HeaderSearch: View {
         }
         .font(.system(size: 13))
         .padding(.horizontal, 10)
-        .frame(width: 300, height: 32)
+        .frame(maxWidth: 300).frame(height: 32)
         .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
         .overlay {
             RoundedRectangle(cornerRadius: 10)
@@ -189,7 +189,7 @@ struct HeaderSearch: View {
             }
         }
         .padding(5)
-        .frame(width: 300)
+        .frame(maxWidth: 300)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
         .overlay { RoundedRectangle(cornerRadius: 11).stroke(.primary.opacity(0.12)) }
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)

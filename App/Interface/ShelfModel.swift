@@ -36,7 +36,7 @@ final class ShelfModel: ObservableObject {
     var changed: (() -> Void)?
     var deleted: (([UUID]) -> Void)?
     var primaryChanged: (() -> Void)?
-    var primaryPosition: (id: UUID, midX: CGFloat)?
+    var primaryPosition: (id: UUID, center: CGPoint)?
     var isPresented = false
     private var prior: (ClipQuery, CardSelection)?
     @Published private(set) var favoriteCount = 0
@@ -404,5 +404,26 @@ final class ShelfModel: ObservableObject {
 
     func report(_ error: Error) {
         if !(error is CancellationError) { notice?(error.localizedDescription) }
+    }
+}
+
+extension ShelfModel {
+    /// Immediately remove stale visible selections and outstanding page results
+    /// after a card leaves the ordinary history for a protected board.
+    func redact(_ ids: Set<UUID>, board: UUID?) {
+        request?.cancel()
+        paging?.cancel()
+        focusTask?.cancel()
+        prior = nil
+        hasReturn = false
+        if let renameID, ids.contains(renameID) { self.renameID = nil; draft = nil }
+        if let flash, ids.contains(flash) { self.flash = nil }
+        cards.removeAll { ids.contains($0.id) }
+        selection.reconcile(order)
+        if let board { header.boards.removeAll { $0.id == board } }
+        if (query.board == board && board != nil) || !query.search.isEmpty ||
+            board.map(query.boards.contains) == true {
+            header.switchBoard(nil)
+        }
     }
 }

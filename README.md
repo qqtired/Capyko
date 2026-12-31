@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.14/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.14">Release notes</a> &nbsp; · &nbsp;
-  <a href="docs/INSTALL_AGENT.md">Install with an AI agent</a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.15/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.15">Release notes</a> &nbsp; · &nbsp;
+  <a href="docs/INSTALL_AGENT.md">Installation guide</a> &nbsp; · &nbsp;
   <a href="PRIVACY.md">Privacy</a>
 </p>
 
@@ -22,19 +22,25 @@
 
 ## Get started
 
-1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.14/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
+1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.15/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
 2. Copy a few things with **⌘C**. Press **⇧⌘V** to open the shelf above the Dock. If that shortcut is already taken, choose another in **Settings → Shortcuts**.
 3. Start typing, or move through the cards with **←** and **→**. Press **Space** to preview. The preview follows your selection.
 4. Double-click a card or press **Return** to copy it. Back in your previous app, press **⌘V**. You can enable direct paste in **Settings → Pasting**.
 
 > [!IMPORTANT]
-> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.14/SHA256SUMS).
+> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.15/SHA256SUMS).
 
 If macOS cannot verify the developer, review the [first-launch and installation guide](docs/INSTALL_AGENT.md). The decision to open a trusted download belongs to you.
 
 ### Automatic updates
 
-Starting with Beta 14, enable **Automatically update on quit** during setup or in **Settings → About → Updates**. Capyko checks GitHub once a day while running, verifies the publisher signature and the downloaded application, and installs the update when you quit. Reopen Capyko to start the new version. Beta 13 users need to install the DMG once. No Xcode or AI agent is needed for updates.
+Starting with Beta 14, enable **Automatically update on quit** during setup or in **Settings → About → Updates**. Capyko checks GitHub once a day while running, verifies the publisher signature and the downloaded application, and installs the update when you quit. Reopen Capyko to start the new version. Beta 13 users need to install the DMG once. Updates require no developer tools.
+
+## Snippets, shelf placement and private boards
+
+- **Snippets** is available from the menu bar and the speech bubble on the shelf. Add a trigger and its reply, turn on expansion in Capyko and type `(greeting)` in the test field. Enable external expansion separately and allow Accessibility to use it in supported editors. Password fields and ambiguous fields are skipped.
+- In **Settings → Appearance → Position**, choose the bottom, left or right edge. Drag the inner edge to resize. Pin the shelf to keep it open when you copy something or switch apps. Press Escape or the panel shortcut to dismiss it deliberately.
+- Click the shield for **Protected Boards**. Authenticate with Touch ID or your Mac account password. Create a board and enter private text there, or right-click an existing card or board and confirm the move. Moved cards leave history, all regular boards, favorites, search, recent items, the queue and regular exports. The protected window locks on focus loss. Copying makes the item available on the system clipboard for pasting, but does not add it to Capyko history.
 
 ## Find a screenshot by what it says
 

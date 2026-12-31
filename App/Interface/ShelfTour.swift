@@ -106,7 +106,7 @@ extension Session {
                 try transfer.write(contents, plain: plain, expecting: before, transient: true)
                 if samplePurpose == .empty {
                     let target = destination
-                    endTour(openHistory: false)
+                    if !options.shelfPinned { endTour(openHistory: false) }
                     if let target, !target.isTerminated, NSApp.isActive {
                         NSApp.yieldActivation(to: target)
                         target.activate()
@@ -123,6 +123,12 @@ extension Session {
     func syncSamples() {
         guard let sample = tour else { return }
         let target = sample.options
+        // The animated walkthrough and welcome window are composed for the bottom strip.
+        let position: ShelfPosition = samplePurpose == .lesson || samplePurpose == .welcome ? .bottom : options.shelfPosition
+        if target.shelfPosition != position { target.shelfPosition = position }
+        if target.shelfWidth != options.shelfWidth { target.shelfWidth = options.shelfWidth }
+        if target.shelfPinned != options.shelfPinned { target.shelfPinned = options.shelfPinned }
+        sample.panel.hidesOnDeactivate = samplePurpose == .appearance && !options.shelfPinned
         let short = samplePurpose == .welcome && (welcome?.screen?.visibleFrame.height ?? 1000) < 815
         let height = short && options.shelfHeight == 0 ? 266 : options.shelfHeight
         if target.shelfHeight != height { target.shelfHeight = height }
@@ -153,16 +159,16 @@ extension Session {
             return
         }
         if !sample.model.isPresented { sample.model.open() }
-        sample.panel.hidesOnDeactivate = purpose == .appearance
         sample.panel.level = purpose == .welcome ? .normal : .floating
         sample.panel.previewOnly = host != nil
         sample.panel.companion = host
         if let host, let screen = host.screen {
             let area = screen.visibleFrame
-            let shelf = FloatingShelf.placement(visible: area,
-                                                height: sample.options.shelfHeight,
-                                                reserved: purpose == .welcome ? host.frame.height : 330)
-            let layout = AppearanceLayout.frame(host.frame, above: shelf, in: area)
+            let position = sample.options.shelfPosition
+            let reserved = position.isSide ? host.minSize.width : purpose == .welcome ? host.frame.height : 330
+            let shelf = FloatingShelf.placement(visible: area, height: sample.options.shelfExtent,
+                                                reserved: reserved, position: position)
+            let layout = AppearanceLayout.frame(host.frame, above: shelf, in: area, position: position)
             if host.frame != layout { host.setFrame(layout, display: true) }
             sample.panel.align(options: sample.options, on: screen)
         }

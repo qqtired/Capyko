@@ -27,7 +27,7 @@ extension Session {
         case .settings: showSettings()
         case .rotate(let turns): if let card = model.primary { rotate(card, turns: turns) }
         case .close: hideShelf()
-        case .dropOutside: hideShelf(restore: false)
+        case .dropOutside: if !options.shelfPinned { hideShelf(restore: false) }
         }
     }
 
@@ -106,11 +106,18 @@ extension Session {
     }
 
     func completeCopy(count: Int, paste: Bool, target: NSRunningApplication?) {
-        if !options.keepOpen || paste { hideShelf(immediate: paste) }
+        if options.shelfPinned && model.isPresented {
+            closePreview()
+            if !demo, paste || !options.keepOpen, let target = target ?? destination, !target.isTerminated,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+                NSApp.yieldActivation(to: target)
+                target.activate()
+            }
+        } else if !options.keepOpen || paste { hideShelf(immediate: paste) }
         else { closePreview() }
         guard !demo else { notice(tr("Скопировано в тестовый буфер", "Copied to the demo clipboard")); return }
         guard paste else {
-            if options.keepOpen { notice(tr("Скопировано", "Copied")) }
+            if options.keepOpen || options.shelfPinned { notice(tr("Скопировано", "Copied")) }
             return
         }
         pendingPaste?.cancel()
@@ -147,7 +154,7 @@ extension Session {
                 }
                 guard let url else { throw CocoaError(.fileNoSuchFile) }
                 guard NSWorkspace.shared.open(url) else { throw CocoaError(.fileReadUnknown) }
-                hideShelf(restore: false)
+                if !options.shelfPinned { hideShelf(restore: false) }
             } catch { model.report(error) }
         }
     }

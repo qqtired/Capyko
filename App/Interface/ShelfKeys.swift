@@ -3,10 +3,12 @@ import Carbon.HIToolbox
 
 extension ShelfModel {
     /// Shelf shortcuts have priority only when the card strip is the editing target.
-    func key(_ event: NSEvent, preview: Bool, hidePreview: () -> Void) -> Bool {
+    func key(_ event: NSEvent, preview: Bool, vertical: Bool = false, hidePreview: () -> Void) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
         let key = Int(event.keyCode)
         let command = modifiers == .command
+        let previous = key == kVK_LeftArrow || (vertical && key == kVK_UpArrow)
+        let next = key == kVK_RightArrow || (vertical && key == kVK_DownArrow)
         let delete = [kVK_Delete, kVK_ForwardDelete].contains(key)
         if confirmation != nil {
             if key == kVK_Escape { confirmation = nil; return true }
@@ -39,8 +41,8 @@ extension ShelfModel {
                 if !event.isARepeat { perform?(.preview) }
                 return true
             }
-            if !header.focused, [kVK_LeftArrow, kVK_RightArrow].contains(key), modifiers.isEmpty {
-                move(key == kVK_LeftArrow ? -1 : 1, extend: false)
+            if !header.focused, previous || next, modifiers.isEmpty {
+                move(previous ? -1 : 1, extend: false)
                 return true
             }
             if lesson == .search || lesson == .examples, !header.focused {
@@ -120,8 +122,8 @@ extension ShelfModel {
             if !event.isARepeat { remove(selected.map(\.id)) }
             return true
         }
-        if [kVK_LeftArrow, kVK_RightArrow].contains(key), modifiers.isEmpty || modifiers == .shift {
-            move(key == kVK_LeftArrow ? -1 : 1, extend: modifiers == .shift)
+        if previous || next, modifiers.isEmpty || modifiers == .shift {
+            move(previous ? -1 : 1, extend: modifiers == .shift)
             return true
         }
         if [kVK_Return,kVK_ANSI_KeypadEnter].contains(key), modifiers.isEmpty || modifiers == .option {

@@ -18,31 +18,47 @@ struct ShelfMetrics {
     static let maximum: CGFloat = 510
     let height: CGFloat
 
-    var header: CGFloat { min(74, max(52, 64 + (height - 266) * (height < 266 ? 0.185 : 0.045))) }
-    var side: CGFloat { max(88, 164 + (height - 266) * (height < 266 ? 0.75 : 8.0 / 9.0)) }
-    var gap: CGFloat { min(40, max(15, 22 + (side - 164) * 0.25)) }
+    var sideWidth: CGFloat? = nil
+    var vertical: Bool { sideWidth != nil }
+
+    var header: CGFloat { vertical ? 94 : min(74, max(52, 64 + (height - 266) * (height < 266 ? 0.185 : 0.045))) }
+    var side: CGFloat {
+        if let sideWidth { return max(88, min(sideWidth - 44, height - header - 36)) }
+        return max(88, 164 + (height - 266) * (height < 266 ? 0.75 : 8.0 / 9.0))
+    }
+    var gap: CGFloat { vertical ? 10 : min(40, max(15, 22 + (side - 164) * 0.25)) }
     // Keep the divider clear of the six-point selection outlines on both cards.
-    var favoritesGap: CGFloat { max(36, gap + 12) }
+    var favoritesGap: CGFloat { vertical ? 28 : max(36, gap + 12) }
     var edge: CGFloat { min(44, max(14, 14 + (side - 164) * 0.68)) }
     var top: CGFloat { min(10, max(1, (height - header - side - 32) / 2)) }
 }
 
-// The whole upper edge is draggable, including the space beside the grabber.
-// Drag coordinates are measured in screen points to keep the lower edge fixed.
+// Measure in screen points so the outer edge stays anchored throughout a drag.
 struct ShelfResizeEdge: NSViewRepresentable {
+    let position: ShelfPosition
+
     func makeNSView(context: Context) -> Handle { Handle() }
     func updateNSView(_ view: Handle, context: Context) {
-        view.toolTip = tr("Потяните, чтобы изменить высоту. Двойной щелчок вернёт исходный размер.",
-                          "Drag to resize. Double-click to restore the default height.")
+        view.position = position
+        view.toolTip = tr("Потяните, чтобы изменить размер. Двойной щелчок вернёт исходный размер.",
+                          "Drag to resize. Double-click to restore the default size.")
     }
 
     final class Handle: NSView {
-        private var drag: (height: CGFloat, y: CGFloat)?
+        var position: ShelfPosition = .bottom {
+            didSet {
+                guard oldValue != position else { return }
+                drag = nil
+                window?.invalidateCursorRects(for: self)
+                needsDisplay = true
+            }
+        }
+        private var drag: (extent: CGFloat, coordinate: CGFloat)?
         private var tracking: NSTrackingArea?
         private var hovered = false { didSet { needsDisplay = true } }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeUpDown) }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: position.isSide ? .resizeLeftRight : .resizeUpDown) }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -59,7 +75,9 @@ struct ShelfResizeEdge: NSViewRepresentable {
         override func draw(_ dirtyRect: NSRect) {
             let active = drag != nil || hovered
             let width: CGFloat = active ? 54 : 38
-            let rect = NSRect(x: bounds.midX - width / 2, y: 4, width: width, height: 3)
+            let rect = position.isSide
+                ? NSRect(x: bounds.midX - 1.5, y: bounds.midY - width / 2, width: 3, height: width)
+                : NSRect(x: bounds.midX - width / 2, y: 4, width: width, height: 3)
             NSColor.labelColor.withAlphaComponent(active ? 0.62 : 0.19).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 1.5, yRadius: 1.5).fill()
         }
@@ -71,7 +89,7 @@ struct ShelfResizeEdge: NSViewRepresentable {
                 panel.setUserHeight(0, commit: true)
                 return
             }
-            drag = (panel.frame.height, panel.convertPoint(toScreen: event.locationInWindow).y)
+            drag = (panel.extent, position.resizeCoordinate(panel.convertPoint(toScreen: event.locationInWindow)))
             needsDisplay = true
         }
 
@@ -84,9 +102,9 @@ struct ShelfResizeEdge: NSViewRepresentable {
 
         private func resize(_ event: NSEvent, commit: Bool) {
             guard let panel = window as? FloatingShelf, let drag else { return }
-            let delta = panel.convertPoint(toScreen: event.locationInWindow).y - drag.y
-            guard abs(delta) >= 1 || panel.frame.height != drag.height else { return }
-            panel.setUserHeight((drag.height + delta).rounded(), commit: commit)
+            let delta = position.resizeCoordinate(panel.convertPoint(toScreen: event.locationInWindow)) - drag.coordinate
+            guard abs(delta) >= 1 || panel.extent != drag.extent else { return }
+            panel.setUserHeight((drag.extent + delta).rounded(), commit: commit)
         }
     }
 }
@@ -121,7 +139,14 @@ final class FloatingShelf: NSPanel {
     }
 
     nonisolated static func placement(visible: CGRect, height: CGFloat = 0,
-                                       reserved: CGFloat = 0) -> CGRect {
+                                       reserved: CGFloat = 0, position: ShelfPosition = .bottom) -> CGRect {
+        if position.isSide {
+            let desired = height > 0 && height.isFinite ? height : 300
+            let upper = min(420, max(280, visible.width - max(380, reserved + 22)))
+            let width = min(max(1, visible.width - 20), min(upper, max(280, desired)))
+            return CGRect(x: position == .left ? visible.minX + 10 : visible.maxX - width - 10,
+                          y: visible.minY + 10, width: width, height: max(1, visible.height - 20))
+        }
         let desired = height > 0 && height.isFinite ? height : 302
         let upper = min(ShelfMetrics.maximum, max(ShelfMetrics.minimum, visible.height - max(355, reserved + 30)))
         let actual = min(max(1, visible.height - 20), min(upper, max(ShelfMetrics.minimum, desired)))
@@ -129,23 +154,26 @@ final class FloatingShelf: NSPanel {
                       width: max(1, visible.width - 20), height: actual)
     }
 
-    private var reservedHeight: CGFloat {
+    var extent: CGFloat { options.shelfPosition.isSide ? frame.width : frame.height }
+
+    private var reservedExtent: CGFloat {
         guard let companion else { return 0 }
+        if options.shelfPosition.isSide { return companion.minSize.width }
         return companion.styleMask.contains(.resizable) ? 330 : companion.frame.height
     }
 
     func align(options: Options, on screen: NSScreen) {
-        let target = Self.placement(visible: screen.visibleFrame, height: options.shelfHeight, reserved: reservedHeight)
+        let target = Self.placement(visible: screen.visibleFrame, height: options.shelfExtent,
+                                    reserved: reservedExtent, position: options.shelfPosition)
         if frame != target { setFrame(target, display: isVisible) }
     }
 
     func setUserHeight(_ value: CGFloat, commit: Bool) {
         guard let screen else { return }
-        let desired = Self.placement(visible: screen.visibleFrame, height: value, reserved: reservedHeight)
-        var next = frame
-        next.size.height = desired.height
+        let next = Self.placement(visible: screen.visibleFrame, height: value,
+                                  reserved: reservedExtent, position: options.shelfPosition)
         if frame != next { setFrame(next, display: true) }
-        onUserHeight?(value == 0 ? 0 : next.height, commit)
+        onUserHeight?(value == 0 ? 0 : extent, commit)
     }
 
     func present(options: Options, alongside settings: NSWindow? = nil, walkthrough: Bool = false) {
@@ -157,8 +185,8 @@ final class FloatingShelf: NSPanel {
         let end = frame
         let motion = !options.reduceMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if motion {
-            let startY = walkthrough ? screen.frame.minY - end.height - 4 : end.minY - 24
-            setFrameOrigin(CGPoint(x: end.minX, y: startY))
+            let distance = walkthrough ? extent + 24 : 24
+            setFrameOrigin(options.shelfPosition.shifted(end, outward: distance))
             alphaValue = walkthrough ? 0.75 : 0
         } else { alphaValue = 1 }
         if settings != nil {
@@ -189,7 +217,7 @@ final class FloatingShelf: NSPanel {
         NSAnimationContext.runAnimationGroup { animation in
             animation.duration = 0.14
             animation.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            animator().setFrameOrigin(CGPoint(x: frame.minX, y: frame.minY - 21))
+            animator().setFrameOrigin(options.shelfPosition.shifted(frame, outward: 21))
             animator().alphaValue = 0
         } completionHandler: { [weak self] in
             Task { @MainActor in
@@ -200,7 +228,7 @@ final class FloatingShelf: NSPanel {
     }
 
     func horizontalWheel(_ event: NSEvent) -> Bool {
-        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
+        guard !options.shelfPosition.isSide, abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
               event.locationInWindow.y < frame.height - ShelfMetrics(height: frame.height).header, let view = contentView else { return false }
         func find(_ current: NSView) -> NSScrollView? {
             if let area = current as? NSScrollView, area.documentView?.frame.width ?? 0 > area.bounds.width,
@@ -235,8 +263,10 @@ final class Notice {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)))
         let bounds = screen.visibleFrame
         let width = min(bounds.width - 24, max(126, view.fittingSize.width))
-        let frame = NSRect(x: bounds.midX - width / 2, y: (shelf?.frame.maxY ?? (bounds.minY + 35)) + 16,
-                           width: width, height: max(38, view.fittingSize.height))
+        let height = max(38, view.fittingSize.height)
+        let y = (shelf?.frame.maxY ?? (bounds.minY + 35)) + 16
+        let frame = NSRect(x: bounds.midX - width / 2, y: y + height < bounds.maxY ? y : bounds.minY + 51,
+                           width: width, height: height)
         let note = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         note.contentView = view
         note.isOpaque = false

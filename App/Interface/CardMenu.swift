@@ -85,6 +85,11 @@ extension ShelfModel {
         addTo.submenu = boards
         addTo.image = .init(systemSymbolName: "rectangle.stack.badge.plus", accessibilityDescription: nil)
         menu.addItem(addTo)
+        if group.count == 1, lesson == nil {
+            add(tr("Перенести в защищённую доску…", "Move to Protected Board…"), "lock.shield") {
+                NotificationCenter.default.post(name: Notification.Name("Capyko.protectCard"), object: card.id)
+            }
+        }
         if !group.contains(where: { $0.isTemplate == true }) {
             add(tr("В очередь вставки", "Add to paste queue"), "text.badge.plus") { self.perform?(.queue) }
         }
