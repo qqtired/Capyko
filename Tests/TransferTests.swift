@@ -138,6 +138,35 @@ final class TransferTests: XCTestCase {
     }
 
     @MainActor
+    func testManualSaveOfCurrentClipboardDoesNotConsumeSkipNext() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        func put(_ text: String) {
+            board.clearContents()
+            XCTAssertTrue(board.setString(text, forType: .string))
+        }
+        put("current")
+        let monitor = ClipTransfer(board: board)
+        var saved: [String] = []
+        monitor.onCapture = { clip, _ in saved.append(clip.text) }
+
+        monitor.skipNext()
+        monitor.captureOnce()
+        await monitor.flush()
+        XCTAssertTrue(monitor.isSkippingNext)
+        XCTAssertEqual(saved, ["current"])
+
+        put("private")
+        monitor.captureOnce()
+        await monitor.flush()
+        XCTAssertFalse(monitor.isSkippingNext)
+        monitor.captureOnce()
+        put("public")
+        await monitor.flush()
+        XCTAssertEqual(saved, ["current", "public"])
+    }
+
+    @MainActor
     func testManualCaptureWhilePausedAndProtectionOnAnyItem() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

@@ -74,7 +74,7 @@ private extension ClipLibrary {
 
     func intentMatches(_ text: String) throws -> [String] {
         let query = ClipQuery(search: text, types: Self.intentTextTypes)
-        return try cards(query, offset: 0, limit: 10).filter { $0.isTemplate != true }.map { card in
+        return try cards(query, offset: 0, limit: 10, excludingTemplates: true).map { card in
             try Task.checkCancellation()
             return try content(card.id).text
         }

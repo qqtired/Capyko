@@ -133,6 +133,7 @@ extension Session {
         let height = short && options.shelfHeight == 0 ? 266 : options.shelfHeight
         if target.shelfHeight != height { target.shelfHeight = height }
         if target.appearance != options.appearance { target.appearance = options.appearance }
+        if target.shelfTint != options.shelfTint { target.shelfTint = options.shelfTint }
         if target.reduceMotion != options.reduceMotion { target.reduceMotion = options.reduceMotion }
         if target.showTime != options.showTime { target.showTime = options.showTime }
         if target.showSource != options.showSource { target.showSource = options.showSource }

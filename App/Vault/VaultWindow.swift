@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -39,8 +40,10 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         var addText = false
     }
     private var request = Request()
+    private var editorBoard: UUID?
     private var authentication: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
+    private var lockObserver: AnyCancellable?
 
     init(store: VaultStore, focus: Focus = .live, copy: @escaping (ClipContent) -> Bool) {
         self.store = store
@@ -58,6 +61,19 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         contentMinSize = CGSize(width: 680, height: 400)
         showGate()
         center()
+        lockObserver = store.$isUnlocked.removeDuplicates().sink { [weak self] unlocked in
+            guard let self, !unlocked, phase == .open || phase == .awaitingFocus else { return }
+            // The board timer also covers a scoped editor and its draft.
+            phase = .locked
+            contentView?.isHidden = true
+            if let editorBoard, !store.tabs.contains(where: { $0.id == editorBoard }) {
+                self.editorBoard = nil
+                orderOut(nil)
+            }
+            request = Request(board: editorBoard)
+            expiry?.cancel()
+            showGate()
+        }
 
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
@@ -82,6 +98,9 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
     func show() { show(Request()) }
 
     private func show(_ next: Request) {
+        if phase == .authenticating { focus.activate(self); return }
+        if let scope = store.scope, scope != next.board { lock() }
+        editorBoard = next.board
         request = next
         let waiting = phase == .awaitingFocus
         focus.activate(self)
@@ -95,7 +114,7 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
     }
 
     func lock() {
-        request = Request()
+        request = Request(board: editorBoard)
         reset()
     }
 
@@ -111,7 +130,7 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
     }
 
     @objc private func forceLock(_ notification: Notification) {
-        if phase == .locked { request = Request() } else { lock() }
+        if phase == .locked { request = Request(board: editorBoard) } else { lock() }
     }
 
     @objc private func deactivate(_ notification: Notification) {
@@ -127,12 +146,9 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.processIdentifier != getpid(), app.activationPolicy == .regular,
               focus.state(self) == .elsewhere else { return }
-        switchedAway()
-    }
-
-    func switchedAway() {
-        guard phase == .awaitingFocus || phase == .authenticating else { return }
-        reset(error: tr("Окно потеряло фокус. Войдите снова.", "You switched away. Unlock again."))
+        // SecurityAgent may momentarily return to the previous foreground app.
+        // Leave the opaque gate in place until the owner returns to this window.
+        if phase == .open { lock() }
     }
 
     func windowDidBecomeKey(_ notification: Notification) { presentIfFocused() }
@@ -149,14 +165,16 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         authentication = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
-                try await store.unlock()
+                if let editorBoard {
+                    guard let tab = store.tabs.first(where: { $0.id == editorBoard }) else { throw LibraryError.missingBoard }
+                    try await store.unlock(tab: tab)
+                } else {
+                    try await store.unlock()
+                }
                 guard !Task.isCancelled else { return }
                 authentication = nil
-                // A frontmost-app snapshot can still point at the previous
-                // application while AppKit processes the authentication reply.
-                // Only an actual switch notification cancels this handoff.
                 awaitFocus()
-                if phase == .awaitingFocus, focus.state(self) == .returning { resume() }
+                if phase == .awaitingFocus { resume() }
             } catch {
                 guard !Task.isCancelled else { return }
                 authentication = nil
@@ -195,7 +213,11 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         phase = .open
         expiry?.cancel()
         expiry = nil
-        let page = VaultPage(store: store, copy: copyClip, lock: { [weak self] in self?.lock() },
+        let page = VaultPage(store: store, copy: copyClip, lock: { [weak self] in
+                                 if let id = self?.store.scope { self?.store.revoke(id) }
+                                 else { self?.store.lockAllBoards() }
+                                 self?.lock()
+                             },
                              move: request.move, board: request.board, addText: request.addText)
         request = Request()
         host(page)
@@ -205,7 +227,7 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         title = tr("Защищённые доски", "Protected Boards")
         host(VaultGate(phase: phase, error: error) { [weak self] in
             guard let self else { return }
-            if phase == .awaitingFocus { resume() } else { unlock() }
+            unlock()
         })
     }
 
@@ -230,8 +252,7 @@ struct VaultGate: View {
                 ProgressView().controlSize(.small)
                 Text(tr("Подтвердите вход в окне macOS.", "Confirm in the macOS prompt."))
             } else if phase == .awaitingFocus {
-                Button(tr("Продолжить", "Continue"), action: proceed)
-                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+                ProgressView().controlSize(.small)
             } else {
                 if let error {
                     Text(verbatim: error).foregroundStyle(.secondary)

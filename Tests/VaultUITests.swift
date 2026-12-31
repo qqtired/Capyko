@@ -93,12 +93,12 @@ final class VaultUITests: XCTestCase {
         f.window.lock()
     }
 
-    func testAmbiguousForegroundSnapshotWaitsForActivationWithoutTakingFocus() async throws {
+    func testAmbiguousForegroundRequestsFocusButWaitsForKeyWindow() async throws {
         let f = Fixture()
         f.state = .elsewhere
         f.window.show()
         try await f.wait(for: .awaitingFocus)
-        XCTAssertEqual(f.activations, 1)
+        XCTAssertEqual(f.activations, 2)
         XCTAssertTrue(f.window.contentView is NSHostingView<VaultGate>)
         f.becomeKey()
         XCTAssertEqual(f.window.phase, .open)
@@ -106,16 +106,16 @@ final class VaultUITests: XCTestCase {
         f.window.lock()
     }
 
-    func testLeavingWhileAwaitingFocusDoesNotActivateOrRevealWindow() async throws {
+    func testClosingWhileAwaitingFocusDoesNotActivateOrRevealWindow() async throws {
         let f = Fixture()
         f.state = .elsewhere
         f.window.show()
         try await f.wait(for: .awaitingFocus)
         XCTAssertTrue(f.window.contentView is NSHostingView<VaultGate>)
-        f.window.switchedAway()
+        f.window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         try await f.wait(for: .locked)
         XCTAssertFalse(f.store.isUnlocked)
-        XCTAssertEqual(f.activations, 1)
+        XCTAssertEqual(f.activations, 2)
         XCTAssertTrue(f.window.contentView is NSHostingView<VaultGate>)
         f.becomeKey()
         XCTAssertEqual(f.window.phase, .locked)
@@ -170,5 +170,58 @@ final class VaultUITests: XCTestCase {
         stale.layoutSubtreeIfNeeded()
         XCTAssertNil(editor(in: stale), "A removed destination must never fall back to a different board.")
         f.window.lock()
+    }
+
+    func testScopedEditorReturnsToSameBoardAndManualLockRevokesItsTimer() async throws {
+        let f = Fixture()
+        try await f.store.unlock()
+        try f.store.createBoard(name: "Other")
+        let id = try f.store.createBoard(name: "Car")
+        let tab = try XCTUnwrap(f.store.tabs.first { $0.id == id })
+        f.store.lock()
+        try await f.store.unlock(tab: tab)
+        let deadline = try XCTUnwrap(f.store.deadlines[id])
+        f.window.show(board: id, addText: true)
+        f.window.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        let gate = try XCTUnwrap(f.window.contentView as? NSHostingView<VaultGate>)
+        gate.rootView.proceed()
+        try await f.wait(for: .open)
+        XCTAssertEqual(f.store.deadlines[id], deadline)
+        XCTAssertEqual(f.store.boards.map(\.id), [id])
+        XCTAssertEqual(f.attempts, 2)
+        let page = try XCTUnwrap(f.window.contentView as? NSHostingView<VaultPage>)
+        page.rootView.lock()
+        XCTAssertNil(f.store.deadlines[id])
+        XCTAssertFalse(f.store.isUnlocked)
+        let again = try XCTUnwrap(f.window.contentView as? NSHostingView<VaultGate>)
+        again.rootView.proceed()
+        try await f.wait(for: .open)
+        XCTAssertEqual(f.attempts, 3)
+        XCTAssertEqual(f.store.boards.map(\.id), [id])
+        try f.store.removeBoard(id)
+        XCTAssertEqual(f.window.phase, .locked)
+        XCTAssertFalse(f.store.isUnlocked)
+        f.window.show()
+        try await f.wait(for: .open)
+        XCTAssertEqual(f.store.boards.map(\.name), ["Other"])
+        f.window.lock()
+    }
+
+    func testManagerCannotInheritOneTabsSessionAndManualLockClearsAllTimers() async throws {
+        let f = Fixture()
+        try await f.store.unlock()
+        try f.store.createBoard(name: "First")
+        try f.store.createBoard(name: "Second")
+        let tab = try XCTUnwrap(f.store.tabs.first)
+        f.store.lock()
+        try await f.store.unlock(tab: tab)
+        f.window.show()
+        try await f.wait(for: .open)
+        XCTAssertEqual(f.attempts, 3)
+        XCTAssertEqual(f.store.boards.count, 2)
+        XCTAssertTrue(f.store.hasGrant(for: tab.id))
+        let page = try XCTUnwrap(f.window.contentView as? NSHostingView<VaultPage>)
+        page.rootView.lock()
+        XCTAssertTrue(f.store.deadlines.isEmpty)
     }
 }

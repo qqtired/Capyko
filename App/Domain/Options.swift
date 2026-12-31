@@ -60,6 +60,16 @@ final class Options: ObservableObject {
 
     @Published var language: AppLanguage { didSet { AppLanguage.current = language; set("language", language.rawValue) } }
     @Published var appearance: DisplayMode { didSet { set("appearance", appearance.rawValue) } }
+    // The empty string follows the standard macOS material. A color well
+    // can publish several changes per frame, so only update the live sample.
+    @Published var shelfTint: String {
+        didSet {
+            guard shelfTint != oldValue else { return }
+            store.set(shelfTint, forKey: "shelfTint")
+            onTintChange?()
+        }
+    }
+    var onTintChange: (() -> Void)?
     @Published var shelfPosition: ShelfPosition { didSet { set("shelfPosition", shelfPosition.rawValue) } }
     @Published var shelfPinned: Bool { didSet { set("shelfPinned", shelfPinned) } }
     @Published var shelfWidth: CGFloat { didSet { set("shelfWidth", Double(shelfWidth)) } }
@@ -123,6 +133,7 @@ final class Options: ObservableObject {
         store.register(defaults: ["showSource": true, "showTime": true, "showHints": true, "promote": true])
         language = AppLanguage(rawValue: store.string(forKey: "language") ?? "") ?? .system
         appearance = DisplayMode(rawValue: store.string(forKey: "appearance") ?? "") ?? .system
+        shelfTint = BoardTint.normalized(store.string(forKey: "shelfTint") ?? "") ?? ""
         shelfPosition = ShelfPosition(rawValue: store.string(forKey: "shelfPosition") ?? "") ?? .bottom
         shelfPinned = store.bool(forKey: "shelfPinned")
         let width = store.double(forKey: "shelfWidth")

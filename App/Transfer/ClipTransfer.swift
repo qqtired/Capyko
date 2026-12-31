@@ -169,9 +169,11 @@ final class ClipTransfer {
 
     private func capture(source: ClipSource?, manual: Bool) {
         let count = board.changeCount
-        guard (manual || count != seen), count != ignored else { return }
-        if skip || Self.blocked(source?.bundleID, excluded: excluded) {
-            skip = false
+        let changed = count != seen
+        guard (manual || changed), count != ignored else { return }
+        // A manual save of the current clipboard must leave the next copy protected.
+        if (skip && changed) || Self.blocked(source?.bundleID, excluded: excluded) {
+            if changed { skip = false }
             ignored = count
             seen = count
             return

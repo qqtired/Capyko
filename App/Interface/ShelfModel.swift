@@ -39,7 +39,7 @@ final class ShelfModel: ObservableObject {
     var primaryChanged: (() -> Void)?
     var primaryPosition: (id: UUID, center: CGPoint)?
     var isPresented = false
-    private var prior: (ClipQuery, CardSelection)?
+    private var prior: (query: ClipQuery, selection: CardSelection, lastSelected: UUID, loaded: Int)?
     @Published private(set) var favoriteCount = 0
     @Published private var folded: Set<String>
     private let preferences: UserDefaults?
@@ -145,7 +145,8 @@ final class ShelfModel: ObservableObject {
         }
     }
 
-    func update(first: Bool = false, delay: Bool = false, focus: UUID? = nil, whenReady: (() -> Void)? = nil) {
+    func update(first: Bool = false, delay: Bool = false, focus: UUID? = nil,
+                include: UUID? = nil, whenReady: (() -> Void)? = nil) {
         request?.cancel()
         paging?.cancel()
         paging = nil
@@ -167,7 +168,7 @@ final class ShelfModel: ObservableObject {
                 if !current.excludingFavorites && !current.favoritesOnly {
                     capacity = max(capacity, 100 + stars)
                 }
-                if let focus, let index = try await library.position(of: focus, in: current) {
+                if let target = focus ?? include, let index = try await library.position(of: target, in: current) {
                     try Task.checkCancellation()
                     capacity = max(capacity, index + 21)
                 }
@@ -263,6 +264,7 @@ final class ShelfModel: ObservableObject {
                 guard let first = cards.first, let last = cards.last else { return }
                 selection.select(first.id)
                 selection.click(last.id, order: order, range: true)
+                reveal()
                 notice?(tr("Выбрано: \(cards.count)", "Selected: \(cards.count)"))
             } catch { report(error) }
         }
@@ -281,7 +283,8 @@ final class ShelfModel: ObservableObject {
             return
         }
         if query != ClipQuery() {
-            prior = (query, selection)
+            let lastSelected = cards.last { selection.ids.contains($0.id) }?.id ?? id
+            prior = (query, selection, lastSelected, cards.count)
             hasReturn = true
         }
         header.restore(ClipQuery())
@@ -295,12 +298,15 @@ final class ShelfModel: ObservableObject {
     }
 
     func goBack() {
-        guard let (oldQuery, oldSelection) = prior else { return }
+        guard let saved = prior else { return }
         prior = nil
         hasReturn = false
-        header.restore(oldQuery)
-        selection = oldSelection
-        update(focus: oldSelection.primary)
+        header.restore(saved.query)
+        selection = saved.selection
+        // The primary can be at either end. Reload through the farthest selection,
+        // keeping the previous page depth in case that card was deleted.
+        capacity = max(capacity, saved.loaded)
+        update(include: saved.lastSelected)
     }
 
     func beginRename(_ card: Card) {

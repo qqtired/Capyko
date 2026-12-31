@@ -49,8 +49,9 @@ extension ClipLibrary {
         var order: String
         var values = [SQLValue]()
 
-        init(_ query: ClipQuery, imageText: Bool) {
+        init(_ query: ClipQuery, imageText: Bool, excludingTemplates: Bool = false) {
             var conditions = [String]()
+            if excludingTemplates { conditions.append("c.isTemplate = 0") }
             var star = "c.favorite"
             if let board = query.board {
                 from += " JOIN pins scope ON scope.clip = c.id AND scope.board = ?"
@@ -124,9 +125,9 @@ extension ClipLibrary {
         Array(repeating: "?", count: count).joined(separator: ",")
     }
 
-    func cards(_ query: ClipQuery, offset: Int, limit: Int) throws -> [Card] {
+    func cards(_ query: ClipQuery, offset: Int, limit: Int, excludingTemplates: Bool = false) throws -> [Card] {
         guard limit > 0 else { return [] }
-        let filter = Filter(query, imageText: imageSearchEnabled)
+        let filter = Filter(query, imageText: imageSearchEnabled, excludingTemplates: excludingTemplates)
         let rows = try db.query("""
             SELECT \(Self.fields) \(filter.from) ORDER BY \(filter.order) LIMIT ? OFFSET ?
             """, filter.values + [.int(limit), .int(max(0, offset))])

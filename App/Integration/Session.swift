@@ -39,6 +39,7 @@ final class Session: NSObject, ObservableObject {
     var preview: NSPanel?
     var previewTask: Task<Void, Never>?
     var previewID: UUID?
+    var previewPendingOrVisible: Bool { previewID != nil || preview != nil }
     var destination: NSRunningApplication?
     var statusItem: NSStatusItem?
     var statusMenu: NSMenu?
@@ -92,6 +93,7 @@ final class Session: NSObject, ObservableObject {
         self.offline = demo && offline
         started = true
         options.onChange = { [weak self] in self?.syncOptions() }
+        options.onTintChange = { [weak self] in self?.syncSamples() }
         model.notice = { [weak self] in self?.notice($0) }
         model.changed = { [weak self] in self?.contentChanged() }
         model.deleted = { [weak self] in self?.queue.forget($0) }
@@ -367,12 +369,12 @@ final class Session: NSObject, ObservableObject {
         started = false
         running = false
         archiveTask?.cancel()
-        model.protection.leave()
+        model.protection.leave(force: true)
         snippets.stop()
         snippetWindow?.close()
         protectedWindow?.lock()
         protectedWindow?.close()
-        vault.lock()
+        vault.endDeviceSession()
         transfer.stop()
         shortcuts.stop()
         control.configure(false)
@@ -599,7 +601,7 @@ final class Session: NSObject, ObservableObject {
         if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
         // Live Text, selectable preview text and the field editor own copy while focused.
         if model.confirmation != nil {
-            return model.key(event, preview: preview != nil, vertical: options.shelfPosition.isSide) { self.closePreview() }
+            return model.key(event, preview: previewPendingOrVisible, vertical: options.shelfPosition.isSide) { self.closePreview() }
         }
         if model.protection.active { return model.protection.key(event) }
         if window === preview {
@@ -617,6 +619,6 @@ final class Session: NSObject, ObservableObject {
             if Int(event.keyCode) == kVK_Escape { hideShelf(); return true }
             return false
         }
-        return model.key(event, preview: preview != nil, vertical: options.shelfPosition.isSide) { self.closePreview() }
+        return model.key(event, preview: previewPendingOrVisible, vertical: options.shelfPosition.isSide) { self.closePreview() }
     }
 }

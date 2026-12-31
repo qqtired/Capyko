@@ -44,6 +44,7 @@ struct BoardSurface: NSViewRepresentable {
     let activate: () -> Void
     let edit: () -> Void
     let protectID: UUID?
+    let boardName: String
     let begin: () -> Void
     let move: (CGFloat) -> Void
     let finish: (Bool) -> Void
@@ -58,6 +59,7 @@ struct BoardSurface: NSViewRepresentable {
         private static let cardType = NSPasteboard.PasteboardType("solutions.tired.clip.cards")
         private var origin: NSPoint?
         private var dragging = false
+        private var confirmation: NSPopover?
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -115,8 +117,26 @@ struct BoardSurface: NSViewRepresentable {
         @objc private func editBoard() { owner?.edit() }
 
         @objc private func protectBoard() {
-            guard let id = owner?.protectID else { return }
-            NotificationCenter.default.post(name: Notification.Name("Capyko.protectBoard"), object: id)
+            guard let owner, let id = owner.protectID else { return }
+            // Let AppKit finish dismissing the contextual menu first.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.owner?.protectID == id, window?.isVisible == true else { return }
+                confirmation?.close()
+                let popup = NSPopover()
+                popup.behavior = .transient
+                let prompt = ProtectBoardPrompt(name: owner.boardName, cancel: { [weak popup] in
+                    popup?.performClose(nil)
+                }, protect: { [weak self, weak popup] in
+                    guard let self, self.owner?.protectID == id, popup?.isShown == true else { return }
+                    popup?.close()
+                    NotificationCenter.default.post(name: Notification.Name("Capyko.protectBoard"), object: id)
+                })
+                let controller = NSHostingController(rootView: prompt)
+                popup.contentViewController = controller
+                popup.contentSize = controller.view.fittingSize
+                confirmation = popup
+                popup.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+            }
         }
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -137,5 +157,38 @@ struct BoardSurface: NSViewRepresentable {
             owner.file(ids)
             return true
         }
+    }
+}
+
+/// A real popover so the confirmation sits outside the shelf, attached to
+/// the exact tab the owner clicked. Dismissal never starts authentication.
+struct ProtectBoardPrompt: View {
+    let name: String
+    let cancel: () -> Void
+    let protect: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "touchid").font(.title2).foregroundStyle(.orange)
+                Text(tr("Защитить «\(name)»?", "Protect “\(name)”?"))
+                    .font(.headline).lineLimit(2)
+            }
+            Text(tr("Touch ID или пароль Mac откроет доску на 5 минут. Потом понадобится новый вход.",
+                    "Touch ID or your Mac password unlocks this board for 5 minutes. Then sign in again."))
+            Text(tr("Название останется видно. Карточки исчезнут из истории и других обычных досок.",
+                    "The name stays visible. Cards leave history and other regular boards."))
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(tr("Отмена", "Cancel"), action: cancel).keyboardShortcut(.cancelAction)
+                Button(tr("Защитить", "Protect"), action: protect)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("vault.confirm")
+            }.padding(.top, 3)
+        }
+        .frame(width: 286, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(17)
     }
 }

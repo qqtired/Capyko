@@ -10,25 +10,19 @@ struct ShelfVaultView: View {
             switch vault.phase {
             case .inactive:
                 EmptyView()
-            case .confirm(let board):
-                prompt("touchid", tr("Защитить «\(board.name)»?", "Protect “\(board.name)”?"),
-                       tr("Название останется на панели. Карточки исчезнут из истории, избранного и других обычных досок.",
-                          "The name stays on the shelf. Cards leave history, favorites and other regular boards."),
-                       action: tr("Защитить", "Protect"))
-            case .authenticating:
-                progress(tr("Подтвердите вход в macOS", "Authenticate with macOS"))
-            case .returning:
-                prompt("touchid", tr("Вход подтверждён", "Verified"),
-                       tr("Вернитесь к панели, чтобы продолжить.", "Return to the shelf to continue."),
-                       action: tr("Продолжить", "Continue"))
+            case .authenticating, .returning:
+                ProgressView().controlSize(.small)
+            case .moving(.unprotect):
+                progress(tr("Снимаем защиту…", "Removing protection…"))
             case .moving:
                 progress(tr("Защищаем карточки…", "Protecting cards…"))
-            case .failed(_, let message):
-                prompt("lock.trianglebadge.exclamationmark", tr("Не удалось открыть доску", "Couldn’t open board"),
-                       message, action: tr("Повторить", "Retry"))
+            case .failed(let request, let message):
+                prompt("lock.trianglebadge.exclamationmark", errorTitle(request), message, action: tr("Повторить", "Retry"))
             case .locked(let tab):
                 prompt("touchid", tr("«\(tab.board.name)» под защитой", "“\(tab.board.name)” is locked"),
-                       tr("Для входа нужен Touch ID или пароль Mac.", "Use Touch ID or your Mac password."),
+                       vault.deadlines[tab.id] != nil
+                       ? tr("До конца таймера можно вернуться без пароля.", "Reopen without a password until the timer ends.")
+                       : tr("Touch ID или пароль Mac откроет доску на 5 минут.", "Use Touch ID or your Mac password for 5 minutes of access."),
                        action: tr("Открыть", "Open"))
             case .open:
                 cards
@@ -39,13 +33,18 @@ struct ShelfVaultView: View {
         .transaction { $0.disablesAnimations = true }
     }
 
+    private func errorTitle(_ request: ShelfVault.Request) -> String {
+        switch request {
+        case .protect: tr("Не удалось защитить доску", "Couldn’t protect board")
+        case .open: tr("Не удалось открыть доску", "Couldn’t open board")
+        case .unprotect: tr("Не удалось снять защиту", "Couldn’t remove protection")
+        }
+    }
+
     private func progress(_ title: String) -> some View {
         VStack(spacing: 10) {
             ProgressView().controlSize(.small)
             Text(title).font(.headline)
-            if case .authenticating = vault.phase {
-                Button(tr("Отмена", "Cancel")) { vault.leave() }
-            }
         }
     }
 
@@ -57,11 +56,7 @@ struct ShelfVaultView: View {
             Text(title).font(.headline).lineLimit(2)
             Text(subtitle).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                if case .confirm = vault.phase {
-                    Button(tr("Отмена", "Cancel")) { vault.leave() }
-                } else {
-                    Button(tr("К истории", "History")) { vault.returnToHistory() }
-                }
+                Button(tr("К истории", "History")) { vault.returnToHistory() }
                 Button(action) { vault.proceed() }
                     .buttonStyle(.borderedProminent).accessibilityIdentifier("vault.continue")
             }
@@ -131,7 +126,7 @@ struct ShelfVaultView: View {
     }
 
     private var lockButton: some View {
-        Button { vault.resign() } label: {
+        Button { if let id = vault.tabID { vault.lock(id) } } label: {
             Image(systemName: "lock.fill")
         }
         .help(tr("Заблокировать", "Lock"))

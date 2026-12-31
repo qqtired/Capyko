@@ -19,6 +19,7 @@ struct ShelfHeader: View {
     @State private var widths: [UUID: CGFloat] = [:]
     @State private var pending = false
     @State private var reorderError: String?
+    @State private var removingProtection: VaultTab?
 
     var body: some View {
         Group {
@@ -30,7 +31,7 @@ struct ShelfHeader: View {
                 .padding(.horizontal, 12)
             } else {
                 GeometryReader { space in
-                    let base: CGFloat = toolsAvailable ? 262 : 186
+                    let base: CGFloat = toolsAvailable ? 224 : 186
                     let margin: CGFloat = learning ? 144 : recording.pauseUntil == nil ? base : base + 40
                     let inset = min(margin, max(0, space.size.width - margin - 276))
                     ZStack(alignment: .trailing) {
@@ -71,10 +72,6 @@ struct ShelfHeader: View {
                         NotificationCenter.default.post(name: Notification.Name("Capyko.showSnippets"), object: nil)
                     }
                     .accessibilityIdentifier("shelf.snippets")
-                    ShelfIconButton(symbol: "lock.shield", label: tr("Защищённые доски", "Protected Boards")) {
-                        NotificationCenter.default.post(name: Notification.Name("Capyko.showVault"), object: nil)
-                    }
-                    .accessibilityIdentifier("shelf.vault")
                 }
                 ShelfIconButton(symbol: recording.shelfPinned ? "pin.fill" : "pin",
                                 label: recording.shelfPinned ? tr("Открепить панель", "Unpin panel") :
@@ -185,8 +182,8 @@ struct ShelfHeader: View {
                     .foregroundStyle(.orange)
                 if let emoji = tab.board.emoji, !emoji.isEmpty { Text(emoji) }
                 Text(tab.board.name).font(.system(size: 13, weight: .medium)).lineLimit(1).frame(maxWidth: 180)
-                if active && state.protection.opened {
-                    Image(systemName: "lock.open.fill").font(.caption2)
+                if let end = state.protection.deadlines[tab.id] {
+                    BoardCountdown(end: end)
                 }
             }
             .padding(.horizontal, 10).frame(height: 29)
@@ -195,10 +192,36 @@ struct ShelfHeader: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(tr("Защищённая доска · Touch ID или пароль Mac", "Protected board · Touch ID or Mac password"))
+        .help(state.protection.deadlines[tab.id] == nil
+              ? tr("Открыть на 5 минут · Touch ID или пароль Mac", "Open for 5 minutes · Touch ID or Mac password")
+              : tr("Доступна до конца таймера", "Available until the timer ends"))
         .accessibilityLabel(tr("Защищённая доска \(tab.board.name)", "Protected board \(tab.board.name)"))
         .accessibilityIdentifier("shelf.protected.\(tab.id.uuidString)")
         .accessibilityAddTraits(active ? .isSelected : [])
+        .contextMenu {
+            if state.protection.deadlines[tab.id] != nil {
+                Button { state.protection.lock(tab.id) } label: {
+                    Label(tr("Заблокировать сейчас", "Lock Now"), systemImage: "lock")
+                }
+                .disabled(state.protection.busy)
+            }
+            Button {
+                DispatchQueue.main.async { removingProtection = tab }
+            } label: {
+                Label(tr("Снять защиту", "Remove Protection"), systemImage: "lock.open")
+            }
+            .disabled(state.protection.busy)
+            .accessibilityIdentifier("vault.removeProtection")
+        }
+        .popover(isPresented: Binding(get: { removingProtection == tab }, set: {
+            if !$0 && removingProtection == tab { removingProtection = nil }
+        }), arrowEdge: .bottom) {
+            UnprotectBoardPrompt(name: tab.board.name, cancel: { removingProtection = nil }) {
+                guard removingProtection == tab else { return }
+                removingProtection = nil
+                state.protection.unprotect(tab)
+            }
+        }
     }
 
     private func boardTab(_ board: Board) -> some View {
@@ -264,6 +287,58 @@ struct ShelfHeader: View {
     }
 }
 
+struct BoardCountdown: View {
+    let end: ContinuousClock.Instant
+
+    static func label(seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let remaining = ContinuousClock.now.duration(to: end).components
+            let seconds = max(0, Int(remaining.seconds) + (remaining.attoseconds > 0 ? 1 : 0))
+            Text(verbatim: Self.label(seconds: seconds))
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .frame(width: 32)
+                .foregroundStyle(.orange)
+                .accessibilityLabel(tr("До блокировки \(seconds) сек.", "Locks in \(seconds) seconds"))
+                .accessibilityIdentifier("vault.countdown")
+        }
+    }
+}
+
+struct UnprotectBoardPrompt: View {
+    let name: String
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.open").font(.title2).foregroundStyle(.orange)
+                Text(tr("Снять защиту с «\(name)»?", "Remove protection from “\(name)”?"))
+                    .font(.headline).lineLimit(2)
+            }
+            Text(tr("Доска откроется без пароля. Карточки войдут в обычный экспорт. Одинаковые карточки объединятся.",
+                    "This board will open without a password. Cards will be included in exports. Identical items will merge."))
+            Text(tr("Подтвердите действие через Touch ID или пароль Mac.",
+                    "Confirm with Touch ID or your Mac password."))
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(tr("Отмена", "Cancel"), action: cancel).keyboardShortcut(.cancelAction)
+                Button(tr("Снять защиту", "Remove Protection"), action: confirm)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("vault.confirmRemoveProtection")
+            }.padding(.top, 3)
+        }
+        .frame(width: 286, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(17)
+    }
+}
+
 private struct BoardButton: View {
     let board: Board
     let selected: Bool
@@ -284,7 +359,7 @@ private struct BoardButton: View {
         .background(Color.accentColor.opacity(targeted ? 0.20 : 0), in: Capsule())
         .overlay {
             if targeted { Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5) }
-            BoardSurface(activate: activate, edit: edit, protectID: protectID, begin: begin, move: move, finish: finish,
+            BoardSurface(activate: activate, edit: edit, protectID: protectID, boardName: board.name, begin: begin, move: move, finish: finish,
                          file: file, targeted: $targeted)
         }
         .help(board.name)

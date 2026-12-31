@@ -42,6 +42,9 @@ final class IntentHistoryTests: XCTestCase {
         for index in 0..<12 {
             try await actions.library.add(.init(kind: .text, text: "Ёжик \(index)"), source: nil)
         }
+        for index in 0..<10 {
+            try await actions.library.add(.init(kind: .text, text: "Ёжик {имя} \(index)", isTemplate: true), source: nil)
+        }
         try await actions.library.add(.init(kind: .link, text: "https://example.test/path"), source: nil)
         try await actions.library.add(.init(kind: .files, paths: ["/tmp/Ёжик"]), source: nil)
         let matches = try await actions.search("еж")

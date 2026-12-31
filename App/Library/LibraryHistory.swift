@@ -17,6 +17,10 @@ extension ClipLibrary {
     func delete(_ ids: [UUID], from board: UUID? = nil) throws -> [UUID] {
         try db.transaction {
             if let board { try checkBoard(board) }
+            try db.run("""
+                CREATE INDEX IF NOT EXISTS temp.undoPins ON undo(id, batch DESC)
+                WHERE board IS NOT NULL AND kind IS NULL
+                """)
             let batch = try nextUndoBatch()
             try eachBatch(ids) { marks, values in
                 // Only a last reference needs a payload snapshot for Undo.
@@ -74,7 +78,8 @@ extension ClipLibrary {
             let available = Set(try boards().map(\.id))
             var restored = [UUID]()
             while try rows.step() {
-                if let board = rows.text(1).flatMap(UUID.init(uuidString:)) {
+                let board = rows.text(1).flatMap(UUID.init(uuidString:))
+                if let board, rows.text(4) == nil {
                     guard let id = rows.text(3).flatMap(UUID.init(uuidString:)), available.contains(board),
                           try db.query("SELECT 1 FROM clips WHERE id = ?", [.id(id)]).step() else { continue }
                     try pin(id, in: board, starred: rows.int(2) != 0)
@@ -87,6 +92,10 @@ extension ClipLibrary {
                     if changed > 0 { restored.append(id) }
                 } else {
                     var card = try Self.readCard(rows, start: 3)
+                    if let board {
+                        card.boards.insert(board)
+                        if rows.int(2) != 0 { card.starredIn.insert(board) }
+                    }
                     card.boards.formIntersection(available)
                     card.starredIn.formIntersection(available)
                     let content = try StoredClip.decode(rows.data(3 + Self.fieldCount))
@@ -177,13 +186,34 @@ extension ClipLibrary {
         return HistoryAmount(count: count, bytes: bytes)
     }
 
-    private func deleteOldest(_ count: Int) throws -> Int {
+    // Automatic retention can delete a card immediately after its last pin is
+    // removed. Upgrade only the latest pending unpin to a snapshot, keeping
+    // earlier pins as separate undo steps. Explicit cleanup stays permanent.
+    private func preserveUnpins(beforeRemoving predicate: String, _ values: [SQLValue]) throws {
+        guard try db.query("SELECT 1 FROM undo WHERE board IS NOT NULL AND kind IS NULL LIMIT 1").step() else {
+            return
+        }
+        try db.run("""
+            UPDATE undo SET (id, kind, excerpt, title, source, bundle, date, favorite, bytes, files,
+                             revision, memberships, stars, boardOnly, isTemplate, data) = (
+                SELECT \(Self.fields), p.data FROM clips c JOIN payloads p ON p.id = c.id WHERE c.id = undo.id
+            ) WHERE rowid IN (
+                SELECT (SELECT u.rowid FROM undo u WHERE u.id = clips.id AND u.board IS NOT NULL
+                        AND u.kind IS NULL ORDER BY u.batch DESC LIMIT 1)
+                FROM clips WHERE \(predicate)
+            )
+            """, values)
+    }
+
+    private func deleteOldest(_ count: Int, automatic: Bool) throws -> Int {
         guard count > 0 else { return 0 }
-        return try db.run("""
-            DELETE FROM clips WHERE number IN (
+        let predicate = """
+            number IN (
                 SELECT number FROM clips WHERE \(Self.clearable) ORDER BY date, number LIMIT ?
             )
-            """, [.int(count)])
+            """
+        if automatic { try preserveUnpins(beforeRemoving: predicate, [.int(count)]) }
+        return try db.run("DELETE FROM clips WHERE \(predicate)", [.int(count)])
     }
 
     private func sizePlan(_ limit: Int) throws -> HistorySizePlan {
@@ -201,7 +231,7 @@ extension ClipLibrary {
     func confirmSizeLimit(_ plan: HistorySizePlan) throws {
         try db.transaction {
             guard plan.limit > 0, try sizePlan(plan.limit) == plan,
-                  try deleteOldest(plan.removal.count) == plan.removal.count
+                  try deleteOldest(plan.removal.count, automatic: false) == plan.removal.count
             else { throw HistoryConflict.changed }
         }
     }
@@ -211,15 +241,17 @@ extension ClipLibrary {
         try db.transaction {
             var removed = 0
             if let olderThan {
-                removed += try db.run("DELETE FROM clips WHERE \(Self.clearable) AND date < ?",
-                                      [.real(olderThan.timeIntervalSince1970)])
+                let predicate = "\(Self.clearable) AND date < ?"
+                let values = [SQLValue.real(olderThan.timeIntervalSince1970)]
+                try preserveUnpins(beforeRemoving: predicate, values)
+                removed += try db.run("DELETE FROM clips WHERE \(predicate)", values)
             }
             if maxCount != nil || maxBytes > 0 {
                 let total = try stats()
                 let sizeExcess = try excess(over: maxBytes, total: total.bytes)
                 let countExcess = total.count - max(0, maxCount ?? total.count)
                 // Both policies remove the same oldest-first prefix.
-                removed += try deleteOldest(max(sizeExcess.count, countExcess))
+                removed += try deleteOldest(max(sizeExcess.count, countExcess), automatic: true)
             }
             return removed
         }

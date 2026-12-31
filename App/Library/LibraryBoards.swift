@@ -42,9 +42,13 @@ extension ClipLibrary {
             guard ids.count == existing.count, Set(ids) == Set(existing.map(\.id)) else {
                 throw LibraryError.missingBoard
             }
-            for (index, id) in ids.enumerated() {
-                try db.run("UPDATE boards SET position = ? WHERE id = ?", [.int(index), .id(id)])
-            }
+            try positionBoards(ids)
+        }
+    }
+
+    func positionBoards(_ ids: [UUID]) throws {
+        for (index, id) in ids.enumerated() {
+            try db.run("UPDATE boards SET position = ? WHERE id = ?", [.int(index), .id(id)])
         }
     }
 

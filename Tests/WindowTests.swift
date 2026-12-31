@@ -194,6 +194,17 @@ extension WindowTests {
         model.open()
         try await settle(root)
         session.action(.preview)
+        XCTAssertNotNil(session.previewID)
+        session.action(.preview)
+        XCTAssertNil(session.previewID)
+        session.action(.preview)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: shelf.windowNumber, context: nil, characters: "",
+            charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_Escape)))
+        XCTAssertTrue(session.handle(escape))
+        XCTAssertNil(session.previewID)
+        XCTAssertTrue(model.isPresented)
+        session.action(.preview)
         defer { session.closePreview(); model.close() }
         for delta in [0, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1] {
             if delta != 0 { model.move(delta, extend: false) }
@@ -1213,18 +1224,29 @@ extension WindowTests {
         app.model.open()
         try await settle(view)
         app.model.header.switchBoard(car.id)
+        try await render(ProtectBoardPrompt(name: car.name, cancel: {}, protect: {}),
+                         size: .init(width: 320, height: 210), dark: true, name: "confirm-board")
+        try await render(UnprotectBoardPrompt(name: car.name, cancel: {}, confirm: {}),
+                         size: .init(width: 320, height: 210), dark: true, name: "remove-protection")
         app.model.protection.confirm(car)
         try await settle(view)
-        try save(view, name: "confirm-board")
-        app.model.protection.proceed()
-        try await settle(view)
         let id = try XCTUnwrap(app.model.header.privateTab(car.id)?.id)
+        XCTAssertTrue(app.model.protection.opened)
+        app.model.protection.lock(id)
+        try await settle(view)
         try save(view, name: "locked-board")
         app.model.header.switchBoard(id)
         try await settle(view)
         XCTAssertTrue(app.model.protection.opened)
         XCTAssertEqual(app.model.protection.entries.count, 2)
         try save(view, name: "unlocked-board")
+        app.options.shelfTint = "#3673EF"
+        try await settle(view)
+        try save(view, name: "tint-blue")
+        app.options.shelfTint = "#009D92"
+        try await settle(view)
+        try save(view, name: "tint-mint")
+        app.options.shelfTint = ""
         app.options.shelfPosition = .right
         app.panel.setFrame(NSRect(x: 0, y: 0, width: 288, height: 740), display: false)
         try await settle(view)

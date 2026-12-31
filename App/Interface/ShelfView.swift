@@ -214,12 +214,18 @@ struct ShelfView: View {
 
     @ViewBuilder private var surface: some View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        if opaque {
-            shape.fill(Color(nsColor: .windowBackgroundColor))
-        } else if #available(macOS 26, *) {
-            Color.clear.glassEffect(.regular, in: shape)
-        } else {
-            shape.fill(.regularMaterial)
+        ZStack {
+            if opaque {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+            } else if #available(macOS 26, *) {
+                Color.clear.glassEffect(.regular, in: shape)
+            } else {
+                shape.fill(.regularMaterial)
+            }
+            if !options.shelfTint.isEmpty {
+                shape.fill(ShelfPalette.background(options.shelfTint, dark: scheme == .dark))
+                    .opacity(opaque ? 1 : 0.83)
+            }
         }
     }
 

@@ -258,7 +258,7 @@ extension Session {
                            "\nSkipped cards: \(result.skipped). Unresolved board links: \(result.missing).")
             }
         } else {
-            added = try await library.importArchive(from: url)
+            added = try await library.importArchive(from: url, reservedBoards: Set(vault.tabs.map(\.id)))
         }
         // The merge has committed. Report any later cleanup failure separately.
         defer {

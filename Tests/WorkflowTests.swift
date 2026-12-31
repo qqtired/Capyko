@@ -163,6 +163,72 @@ final class WorkflowTests: XCTestCase {
         model.close()
     }
 
+    func testSelectAllUpdatesTheOpenPreview() async throws {
+        let session = try Session(demo: true)
+        session.start(offline: true)
+        let model = session.model
+        defer { session.closePreview(); model.close(); session.stop() }
+        let oldest = try await session.library.add(.init(kind: .text, text: "Older"), source: nil)
+        for i in 0..<125 { try await session.library.add(.init(kind: .text, text: "Newer \(i)"), source: nil) }
+        model.open()
+        try await waitFor { !model.loading }
+        session.action(.preview)
+        await session.previewTask?.value
+        XCTAssertNotNil(session.preview)
+        XCTAssertEqual(session.previewID, model.cards.first?.id)
+        let previousScroll = model.scrollRequest
+        XCTAssertTrue(try press(model, kVK_ANSI_A, flags: .command))
+        try await waitFor { model.selected.count == 126 }
+        await session.previewTask?.value
+        XCTAssertGreaterThan(model.scrollRequest, previousScroll)
+        XCTAssertEqual(model.primary?.id, oldest.id)
+        XCTAssertEqual(session.previewID, oldest.id)
+    }
+
+    func testHistoryReturnKeepsTheSelectionAcrossPagesAndDropsDeletedCards() async throws {
+        let library = try ClipLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        for i in 0..<126 { try await library.add(.init(kind: .text, text: "match \(i)"), source: nil) }
+        let model = ShelfModel(library: library)
+        defer { model.close() }
+        model.open()
+        model.header.search("match")
+        model.header.blur()
+        try await waitFor { !model.loading && model.cards.count == 100 }
+        model.reached(try XCTUnwrap(model.cards.last))
+        try await waitFor { model.cards.count == 126 }
+        let oldest = try XCTUnwrap(model.cards.last)
+        let newest = try XCTUnwrap(model.cards.first)
+        model.focus(oldest)
+        model.click(newest, modifiers: .command, count: 1, singleClick: false)
+        let saved = model.selection
+        XCTAssertEqual(saved.ids, [oldest.id, newest.id])
+        XCTAssertTrue(try press(model, kVK_ANSI_G, flags: .command))
+        try await waitFor { !model.loading }
+        XCTAssertEqual(model.selection.ids, [newest.id])
+        try await library.add(.init(kind: .text, text: "new match"), source: nil)
+        XCTAssertTrue(try press(model, kVK_ANSI_LeftBracket, flags: .command))
+        try await waitFor { !model.loading }
+        XCTAssertEqual(model.selection, saved)
+
+        model.showInHistory()
+        try await waitFor { !model.loading }
+        try await library.delete([newest.id])
+        model.goBack()
+        try await waitFor { !model.loading }
+        XCTAssertEqual(model.selection.ids, [oldest.id])
+        XCTAssertEqual(model.primary?.id, oldest.id)
+
+        let nextOldest = try XCTUnwrap(model.cards.dropLast().last)
+        model.click(nextOldest, modifiers: .command, count: 1, singleClick: false)
+        model.showInHistory()
+        try await waitFor { !model.loading }
+        try await library.delete([oldest.id])
+        model.goBack()
+        try await waitFor { !model.loading }
+        XCTAssertEqual(model.selection.ids, [nextOldest.id])
+        XCTAssertEqual(model.primary?.id, nextOldest.id)
+    }
+
     func testRecapturedUndoStillKnowsOriginalBoard() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let library = try ClipLibrary(directory: dir)

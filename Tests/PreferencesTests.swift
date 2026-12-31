@@ -1,8 +1,29 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Capyko
 
 final class PreferencesTests: XCTestCase {
+    @MainActor func testPanelColorPersistsAcrossAppearanceChangesAndReset() throws {
+        let store = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let options = Options(store: store)
+        XCTAssertEqual(options.shelfTint, "")
+        for color in ShelfPalette.colors.dropFirst() {
+            options.shelfTint = color.hex
+            XCTAssertEqual(Options(store: store).shelfTint, color.hex)
+        }
+        let custom = try XCTUnwrap(ShelfPalette.hex(BoardTint.color("#74CFFE")))
+        XCTAssertEqual(custom, "#74CFFE")
+        options.shelfTint = custom
+        options.appearance = .light
+        options.shelfPosition = .left
+        XCTAssertEqual(Options(store: store).shelfTint, custom)
+        options.shelfTint = ""
+        XCTAssertEqual(Options(store: store).shelfTint, "")
+        store.set("broken", forKey: "shelfTint")
+        XCTAssertEqual(Options(store: store).shelfTint, "")
+    }
+
     func testHistorySummaryTracksPerTypeCleanupAndProtectionAfterReopen() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let library = try ClipLibrary(directory: url)

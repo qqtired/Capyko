@@ -15,7 +15,7 @@ extension Session {
     }
 
     func refreshPreview() {
-        guard preview != nil || previewID != nil else { return }
+        guard previewPendingOrVisible else { return }
         guard let card = model.primary else { closePreview(); return }
         if previewID != card.id { showPreview(card) }
         else { positionPreview() }
@@ -149,13 +149,16 @@ extension Session {
             do {
                 var value: ClipContent?
                 if let card { value = try await library.content(card.id) }
+                guard tool == nil else { tool?.bringForward(); return }
+                weak var owner: UtilityWindow?
                 let editor = ClipEditor(content: value, onSave: { [weak self] content in
-                    guard let self else { throw CancellationError() }
+                    guard let self, let owner, self.tool === owner else { throw CancellationError() }
                     try await self.save(content, replacing: card, board: board)
-                    self.tool?.close()
-                }, onCancel: { [weak self] in self?.tool?.close() })
+                    if self.tool === owner { owner.close() }
+                }, onCancel: { owner?.close() })
                 presentTool(card == nil ? tr("Новая карточка", "New card") : tr("Редактирование", "Edit card"),
                             size: CGSize(width: 640, height: 520), content: editor)
+                owner = tool
             } catch { model.report(error) }
         }
     }

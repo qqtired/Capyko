@@ -65,11 +65,15 @@ struct VaultPage: View {
                     .padding(.horizontal, 9)
                 }
                 .disabled(edit != nil || moving)
-                Button { begin(.create) } label: {
-                    Label(tr("Новая доска", "New Board"), systemImage: "plus")
+                if store.scope == nil {
+                    Button { begin(.create) } label: {
+                        Label(tr("Новая доска", "New Board"), systemImage: "plus")
+                    }
+                    .disabled(edit != nil || moving)
+                    .padding(.leading, 12)
+                } else if let id = store.scope, let end = store.deadlines[id] {
+                    BoardCountdown(end: end).padding(.leading, 14)
                 }
-                .disabled(edit != nil || moving)
-                .padding(.leading, 12)
                 Divider()
                 Button(action: lock) {
                     Label(tr("Заблокировать", "Lock"), systemImage: "lock.fill")
@@ -112,7 +116,6 @@ struct VaultPage: View {
         }
         .privacySensitive()
         .environment(\.locale, AppLanguage.current.locale)
-        .onChange(of: store.isUnlocked) { if !store.isUnlocked { lock() } }
         .task(id: moving) { if moving { await performMove() } }
     }
 
@@ -158,8 +161,8 @@ struct VaultPage: View {
                 .id(board.id)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(tr("При переходе в другое окно доски блокируются.",
-                        "Boards lock when you switch windows."))
+                Text(tr("При переходе в другое окно содержимое скрывается.",
+                        "Switching windows hides the contents."))
                 Text(board.tab == nil
                      ? tr("Название скрыто на панели до переименования.", "The name stays hidden on the shelf until you rename this board.")
                      : tr("Название видно на панели даже после блокировки.", "The name stays visible on the shelf even when locked."))

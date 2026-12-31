@@ -82,7 +82,9 @@ extension ClipLibrary {
         let database = databaseURL.resolvingSymlinksInPath().standardizedFileURL.path
         let vault = databaseURL.deletingLastPathComponent().appendingPathComponent("Vault.bin")
             .resolvingSymlinksInPath().standardizedFileURL.path
-        guard url.isFileURL, ![database, database + "-wal", database + "-shm", vault].contains(where: {
+        let device = databaseURL.deletingLastPathComponent().appendingPathComponent("Vault.device")
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        guard url.isFileURL, ![database, database + "-wal", database + "-shm", vault, device].contains(where: {
             $0.caseInsensitiveCompare(target) == .orderedSame
         }) else {
             throw LibraryError.write
@@ -122,7 +124,7 @@ extension ClipLibrary {
     }
 
     @discardableResult
-    func importArchive(from url: URL) throws -> Int {
+    func importArchive(from url: URL, reservedBoards: Set<UUID> = []) throws -> Int {
         guard url.isFileURL, let file = try? FileHandle(forReadingFrom: url) else { throw LibraryError.read }
         defer { try? file.close() }
         do {
@@ -136,7 +138,7 @@ extension ClipLibrary {
             // A malformed record, trailing data or bad final checksum rolls back
             // new boards, metadata merges, payloads and the full-text index together.
             return try db.transaction {
-                let boardIDs = try mergeBoards(manifest.boards)
+                let boardIDs = try mergeBoards(manifest.boards, reserved: reservedBoards)
                 var seen = Set<UUID>()
                 var added = 0
                 for _ in 0..<manifest.count {
@@ -162,7 +164,7 @@ extension ClipLibrary {
         } catch { throw error as? LibraryError ?? LibraryError.read }
     }
 
-    private func mergeBoards(_ incoming: [Board]) throws -> [UUID: UUID] {
+    private func mergeBoards(_ incoming: [Board], reserved: Set<UUID>) throws -> [UUID: UUID] {
         let existing = try boards()
         let localIDs = Set(existing.map(\.id))
         // Match one-to-one. Two same-named boards in a valid backup must
@@ -179,8 +181,10 @@ extension ClipLibrary {
             } else if let local = byName[board.name]?.popLast() {
                 mapping[board.id] = local.id
             } else {
-                try save(board)
-                mapping[board.id] = board.id
+                var target = board
+                if reserved.contains(board.id) { target.id = UUID() }
+                try save(target)
+                mapping[board.id] = target.id
             }
         }
         return mapping

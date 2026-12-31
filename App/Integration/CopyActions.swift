@@ -15,7 +15,7 @@ extension Session {
         case .copy(let plain): copy(model.selected, plain: plain, paste: false)
         case .paste: copy(model.selected, plain: false, paste: true)
         case .preview:
-            if preview != nil { closePreview() }
+            if previewPendingOrVisible { closePreview() }
             else if let card = model.primary { showPreview(card) }
         case .edit: if let card = model.primary { edit(card) }
         case .create: edit(nil)

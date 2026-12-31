@@ -10,3 +10,11 @@ Users install the universal DMG once. Automatic updates deliver the same prebuil
 6. Keep existing assets immutable. Fix problems with a new higher build instead of reusing an existing tag.
 
 The signature binds the channel, build number and ZIP digest. The client constructs the download URL on the official repository. The public release feed contains neither executable instructions nor arbitrary download URLs.
+
+## Protected board acceptance
+
+A successful owner check can be followed by a login Keychain prompt. Application activation can arrive after the Keychain reply. Test confirmation on a synthetic board, delayed activation across the Keychain prompt, cancellation and repeated opening. Check that the selected tab stays visible and locked until both the application and the shelf have focus. For hardware verification, use a throwaway board with the owner's explicit participation. Never log any clipboard contents, board names or credentials.
+
+Compare the times of the OS prompt and the app's return to the requested tab. With owner participation, distinguish the owner check from login Keychain ACL prompts using only constant event categories. Never assume an ad hoc rebuild has the same Keychain identity. Verify device envelope creation and a cold reopen on supported hardware. Without participation, report these checks as pending. Do not equate synthetic activation with a physical login.
+
+Exercise a return before expiry, a second private tab, manual lock and expiry while viewing a card. Use TEST_RUNNER_CAPYKO_TEST_REAL_TIMEOUT=1 for the five-minute run. Check cancellation and re-authentication for Remove Protection both with and without a timer. Verify the restored board position, contents and export behavior after reopening. Run these checks on synthetic data only.

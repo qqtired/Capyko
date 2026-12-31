@@ -6,8 +6,6 @@ extension Session {
         let center = NotificationCenter.default
         center.publisher(for: Notification.Name("Capyko.showSnippets"))
             .sink { [weak self] _ in self?.showSnippets() }.store(in: &tokens)
-        center.publisher(for: Notification.Name("Capyko.showVault"))
-            .sink { [weak self] _ in self?.showProtectedBoards() }.store(in: &tokens)
         center.publisher(for: Notification.Name("Capyko.protectCard"))
             .sink { [weak self] note in
                 if let id = note.object as? UUID { self?.protectCard(id) }
@@ -50,7 +48,7 @@ extension Session {
     }
 
     func copyPrivate(_ value: ClipContent) -> Bool {
-        guard vault.isUnlocked else { return false }
+        guard vault.isUnlocked, vault.scope.map(vault.hasGrant(for:)) ?? true else { return false }
         pendingPaste?.cancel()
         copyTask?.cancel()
         do {
@@ -75,10 +73,6 @@ extension Session {
 
     func showProtectedBoards() {
         guard !demo, !model.protection.busy else { return }
-        if model.protection.opened {
-            model.protection.manage(add: false)
-            return
-        }
         model.protection.leave()
         closePreview()
         privateBoards().show()
@@ -96,6 +90,34 @@ extension Session {
     private func protectBoard(_ id: UUID) {
         guard !demo, let board = model.header.boards.first(where: { $0.id == id }) else { return }
         model.protection.confirm(board)
+    }
+
+    func restoreFromVault(_ tab: VaultTab) async throws {
+        guard vault.isUnlocked, vault.removalTarget == tab.id, archiveTask == nil, tool == nil else { throw ProtectionError.busy }
+        await flushCapture()
+        try Task.checkCancellation()
+        let header = model.header
+        guard vault.isUnlocked, vault.removalTarget == tab.id, archiveTask == nil, tool == nil,
+              header.privateTab(tab.id) == tab,
+              let saved = vault.boards.first(where: { $0.id == tab.id && $0.tab == tab }) else {
+            throw LibraryError.missingBoard
+        }
+        let position = header.displayBoards.prefix { $0.id != tab.id }.filter { header.privateTab($0.id) == nil }.count
+        let transfer = try await library.restoreBoard(saved, position: position)
+        do {
+            try Task.checkCancellation()
+            guard vault.isUnlocked, vault.removalTarget == tab.id, vault.boards.contains(saved) else { throw VaultError.locked }
+            try vault.removeBoard(tab.id)
+        } catch {
+            do { try await library.undoRestoration(transfer) }
+            catch { model.refreshLists(); throw ProtectionError.incomplete }
+            throw error
+        }
+        if !header.boards.contains(where: { $0.id == tab.id }) {
+            header.boards.insert(tab.board, at: min(position, header.boards.count))
+        }
+        contentChanged(checkPolicy: false)
+        model.refreshLists()
     }
 
     func transferToVault(card: UUID? = nil, destination: UUID? = nil, board: Board? = nil) async throws {

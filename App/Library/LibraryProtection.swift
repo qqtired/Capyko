@@ -8,7 +8,66 @@ struct ProtectionBatch: Sendable {
     let contents: [ClipContent]
 }
 
+struct BoardRestoration: Sendable {
+    let board: Board
+    let created: [UUID]
+    let originalOrder: [UUID]
+    let change: Int64
+}
+
 extension ClipLibrary {
+    // Keep new items board-only. A matching public card keeps its existing
+    // identity, position, favorites and memberships. Never overwrite a conflict.
+    func restoreBoard(_ saved: VaultBoard, position: Int) throws -> BoardRestoration {
+        let (board, inserted, original) = try db.transaction {
+            try Task.checkCancellation()
+            let original = try boards().map(\.id)
+            guard let board = saved.tab?.board, board.id == saved.id, board.name == saved.name,
+                  !original.contains(board.id) else { throw LibraryError.invalidBoard }
+            try save(board)
+            var order = original
+            order.insert(board.id, at: min(max(0, position), order.count))
+            try positionBoards(order)
+            var inserted: [UUID] = []
+            for entry in saved.entries.reversed() {
+                try Task.checkCancellation()
+                let clip = try StoredClip(entry.content)
+                let id: UUID
+                if let existing = try card(matching: clip.fingerprint) {
+                    guard try content(existing.id) == clip.content,
+                          entry.title == nil || entry.title == existing.title else { throw BoardMoveError.conflict }
+                    id = existing.id
+                } else {
+                    id = UUID()
+                    try insert(clip, id: id, date: entry.date, source: entry.source, title: entry.title)
+                    try db.run("UPDATE clips SET boardOnly = 1 WHERE id = ?", [.id(id)])
+                    inserted.append(id)
+                }
+                try db.run("""
+                    INSERT INTO pins(clip, board, starred) VALUES (?, ?, ?)
+                    ON CONFLICT(clip, board) DO UPDATE SET starred = MAX(starred, excluded.starred)
+                    """, [.id(id), .id(board.id), .flag(entry.starred == true)])
+            }
+            try Task.checkCancellation()
+            return (board, inserted, original)
+        }
+        // FTS can update its own tables at commit. Read the counter afterwards.
+        return BoardRestoration(board: board, created: inserted, originalOrder: original, change: db.changeNumber)
+    }
+
+    // An encrypted write can still fail after SQLite commits. Undo just our
+    // inserts, never an existing public card or a newer user edit.
+    func undoRestoration(_ result: BoardRestoration) throws {
+        try db.transaction {
+            guard db.changeNumber == result.change else { throw LibraryError.write }
+            try db.run("DELETE FROM boards WHERE id = ?", [.id(result.board.id)])
+            try eachBatch(result.created) { marks, values in
+                try db.run("DELETE FROM clips WHERE id IN (\(marks))", values)
+            }
+            try positionBoards(result.originalOrder)
+        }
+    }
+
     func protectionBatch(card id: UUID) throws -> ProtectionBatch {
         try ProtectionBatch(board: nil, cards: [card(id)], contents: [content(id)])
     }
@@ -55,9 +114,15 @@ extension ClipLibrary {
 
 
 private enum BoardMoveError: LocalizedError {
-    case largeBoard
+    case largeBoard, conflict
 
     var errorDescription: String? {
-        tr("На доске больше 128 МБ. Переносите карточки по одной.", "This board exceeds 128 MB. Move individual cards instead.")
+        switch self {
+        case .largeBoard:
+            tr("На доске больше 128 МБ. Переносите карточки по одной.", "This board exceeds 128 MB. Move individual cards instead.")
+        case .conflict:
+            tr("В истории есть карточка с другим оформлением или названием. Защита сохранена.",
+               "A history item has a different format or title. This board is still protected.")
+        }
     }
 }

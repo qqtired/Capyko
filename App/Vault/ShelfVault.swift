@@ -1,28 +1,29 @@
 import AppKit
 import Carbon.HIToolbox
 import Combine
+import os
 
 /// Routes only the shelf. Protected content never becomes a normal Card or
-/// a ClipQuery result. A new tab selection requires fresh authentication.
+/// a ClipQuery result. Each tab gets its own fixed five-minute authorization.
 @MainActor
 final class ShelfVault: ObservableObject {
     enum Request: Equatable {
         case protect(Board)
         case open(VaultTab)
+        case unprotect(VaultTab)
         var board: Board {
             switch self {
             case .protect(let board): board
-            case .open(let tab): tab.board
+            case .open(let tab), .unprotect(let tab): tab.board
             }
         }
     }
 
     enum Phase: Equatable {
         case inactive
-        case confirm(Board)
         case authenticating(Request)
         case returning(Request)
-        case moving(Board)
+        case moving(Request)
         case locked(VaultTab)
         case open(VaultTab)
         case failed(Request, String)
@@ -30,11 +31,15 @@ final class ShelfVault: ObservableObject {
 
     @Published private(set) var phase: Phase = .inactive
     @Published private(set) var tabs: [VaultTab] = []
+    @Published private(set) var deadlines: [UUID: ContinuousClock.Instant] = [:]
     @Published private(set) var selected: UUID?
     @Published private(set) var expanded = false
     private weak var session: Session?
     private var task: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
+    // Diagnostics are constant event names only, never clipboard data, board
+    // names, authentication results from the OS, owner IDs, or key bytes.
+    private let log = Logger(subsystem: "solutions.tired.Capyko", category: "BoardAccess")
     private var generation = UUID()
     private var observers = Set<AnyCancellable>()
     var focus: VaultWindow.Focus = .live
@@ -58,12 +63,11 @@ final class ShelfVault: ObservableObject {
         switch phase {
         case .inactive: nil
         case .open(let tab), .locked(let tab): tab.id
-        case .confirm(let board), .moving(let board): board.id
-        case .authenticating(let request), .returning(let request), .failed(let request, _): request.board.id
+        case .moving(let request), .authenticating(let request), .returning(let request), .failed(let request, _): request.board.id
         }
     }
     var entries: [VaultEntry] {
-        guard case .open(let tab) = phase, let session, session.vault.isUnlocked,
+        guard case .open(let tab) = phase, let session, session.vault.isUnlocked, session.vault.hasGrant(for: tab.id),
               let board = session.vault.boards.first(where: { $0.id == tab.id && $0.tab == tab }) else { return [] }
         return board.entries
     }
@@ -71,8 +75,11 @@ final class ShelfVault: ObservableObject {
     func attach(_ owner: Session) {
         session = owner
         owner.vault.$tabs.removeDuplicates().sink { [weak self] in self?.tabs = $0 }.store(in: &observers)
+        owner.vault.$deadlines.removeDuplicates().sink { [weak self] in self?.deadlines = $0 }.store(in: &observers)
         owner.vault.$isUnlocked.removeDuplicates().sink { [weak self] unlocked in
-            if !unlocked, let self, self.opened { self.clear() }
+            guard !unlocked, let self, case .open(let tab) = phase else { return }
+            clear()
+            if tabs.contains(tab) { phase = .locked(tab) }
         }.store(in: &observers)
         let center = NotificationCenter.default
         for event in [NSWindow.didBecomeKeyNotification, NSApplication.didBecomeActiveNotification] {
@@ -87,10 +94,15 @@ final class ShelfVault: ObservableObject {
         let workspace = NSWorkspace.shared.notificationCenter
         for event in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                       NSWorkspace.sessionDidResignActiveNotification] {
-            workspace.publisher(for: event).sink { [weak self] _ in self?.leave() }.store(in: &observers)
+            workspace.publisher(for: event).sink { [weak self] _ in self?.deviceLocked() }.store(in: &observers)
         }
         DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))
-            .receive(on: RunLoop.main).sink { [weak self] _ in self?.leave() }.store(in: &observers)
+            .receive(on: RunLoop.main).sink { [weak self] _ in self?.deviceLocked() }.store(in: &observers)
+    }
+
+    private func deviceLocked() {
+        leave(force: true)
+        session?.vault.endDeviceSession()
     }
 
     private func workspaceFocusChanges() {
@@ -100,8 +112,23 @@ final class ShelfVault: ObservableObject {
                       let other = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       other.processIdentifier != getpid(), other.activationPolicy == .regular,
                       focus.state(session.panel) == .elsewhere else { return }
-                if busy && !moving { leave() } else { resign() }
+                workspaceDidSwitch()
             }.store(in: &observers)
+    }
+
+    func workspaceDidSwitch() {
+        // macOS may activate another process for the login-keychain ACL
+        // prompt *after* Touch ID succeeds. A focus event is not a cancellation.
+        // Screen lock, explicit navigation and cancellation still invalidate it.
+        if case .authenticating = phase {
+            log.debug("workspace-change-during-prompt")
+            return
+        }
+        // SecurityAgent can post the final activation change after Keychain
+        // has already returned success. Keep the opaque gate until the app
+        // AND its shelf actually have focus. No progress timer can reveal it.
+        if case .returning = phase { return }
+        resign()
     }
 
     func confirm(_ board: Board) {
@@ -109,24 +136,24 @@ final class ShelfVault: ObservableObject {
               session.model.header.boards.contains(board) else { return }
         leave()
         session.closePreview()
-        phase = .confirm(board)
+        begin(.protect(board))
+    }
+
+    func unprotect(_ tab: VaultTab) {
+        guard let session, !busy, session.model.header.privateTab(tab.id) == tab else { return }
+        begin(.unprotect(tab))
     }
 
     func proceed() {
         switch phase {
-        case .confirm(let board): begin(.protect(board))
         case .locked(let tab): begin(.open(tab))
         case .failed(let request, _): begin(request)
-        case .returning:
-            if let panel = session?.panel, focus.state(panel) != .ready { focus.activate(panel) }
-            resumeIfFocused()
         default: break
         }
     }
 
     func open(_ tab: VaultTab) {
         if case .open(let current) = phase, current.id == tab.id { return }
-        if case .returning = phase, tab.id == tabID { proceed(); return }
         if case .moving = phase { return }
         guard !busy || tabID != tab.id else { return }
         begin(.open(tab))
@@ -149,30 +176,108 @@ final class ShelfVault: ObservableObject {
         task = Task { [weak self, weak session] in
             guard let self, let session else { return }
             do {
-                try await session.vault.unlock()
+                try Task.checkCancellation()
+                log.debug("request-start")
+                let reuse: Bool
+                switch request {
+                case .open(let tab):
+                    reuse = session.vault.hasGrant(for: tab.id)
+                    try await session.vault.unlock(tab: tab)
+                case .protect:
+                    reuse = false
+                    try await session.vault.unlock()
+                case .unprotect(let tab):
+                    reuse = false
+                    try await session.vault.unlock(removingProtectionFrom: tab)
+                    guard session.model.header.privateTab(tab.id) == tab else { throw LibraryError.missingBoard }
+                }
                 guard generation == token, !Task.isCancelled else { return }
-                if case .open(let tab) = request {
-                    guard session.vault.boards.contains(where: { $0.tab == tab && $0.id == tab.id }) else {
-                        throw VaultError.read
+                if reuse { log.debug("board-access-reused") }
+                else { log.debug("store-ready") }
+                let target: VaultTab
+                switch request {
+                case .protect(let board):
+                    // The owner confirmed this exact action before LA. Saving a
+                    // sealed board never displays contents and needs no key window.
+                    phase = .moving(request)
+                    try await session.transferToVault(board: board)
+                    guard generation == token else { return }
+                    guard let tab = tabs.first(where: { $0.id == board.id }) else { throw VaultError.read }
+                    try session.vault.authorizeTab(tab)
+                    target = tab
+                    log.debug("protection-finished")
+                case .unprotect(let tab):
+                    phase = .moving(request)
+                    try await session.restoreFromVault(tab)
+                    guard generation == token else { return }
+                    session.vault.lock()
+                    log.debug("unprotection-finished")
+                    clear()
+                    if session.model.isPresented {
+                        session.model.header.switchBoard(tab.id)
+                        session.model.update(first: true)
+                        if !session.offline { session.observeOutside(); focus.activate(session.panel) }
                     }
+                    return
+                case .open(let tab):
+                    target = tab
                 }
                 // LA and Keychain can return before AppKit delivers key/active
-                // notifications. Never show private content behind their sheets.
-                phase = .returning(request)
-                deadline = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                    if self?.generation == token { self?.leave() }
+                // notifications. Allow the last activation change to settle,
+                // then request focus even if macOS selected the previous app.
+                if !reuse, !session.offline { try await Task.sleep(for: .milliseconds(90)) }
+                guard generation == token, session.model.isPresented, session.vault.hasGrant(for: target.id) else {
+                    if generation == token { leave(force: true) }
+                    return
                 }
+                phase = .returning(.open(target))
                 if !session.offline { session.observeOutside() }
-                if focus.state(session.panel) == .returning { focus.activate(session.panel) }
-                resumeIfFocused()
+                restoreAfterPrompt()
+                guard case .returning = phase else { return }
+                deadline = Task { [weak self] in
+                    // Activation is asynchronous. A later key notification can
+                    // also finish this request. A timer alone never reveals data.
+                    for delay in [80, 200, 400] {
+                        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                        guard self?.generation == token, case .returning = self?.phase else { return }
+                        self?.restoreAfterPrompt()
+                    }
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                    if self?.generation == token { self?.lockPending() }
+                }
             } catch {
                 guard generation == token else { return }
                 session.vault.lock()
-                if error is CancellationError { leave() }
-                else { phase = .failed(request, error.localizedDescription) }
+                if error is CancellationError {
+                    log.debug("request-cancelled")
+                    if case .protect = request { leave(force: true) } else { lockPending() }
+                    if !session.offline, session.model.isPresented { focus.activate(session.panel) }
+                } else {
+                    if error is VaultError { log.debug("store-error") }
+                    else if error is LibraryError { log.debug("library-error") }
+                    else { log.debug("transfer-error") }
+                    phase = .failed(request, error.localizedDescription)
+                    if !session.offline {
+                        session.observeOutside()
+                        if session.model.isPresented { focus.activate(session.panel) }
+                    }
+                }
             }
         }
+    }
+
+    private func restoreAfterPrompt() {
+        // AppKit sometimes sends the previous app’s activation 20 ms *after*
+        // Keychain returns. A late transition must not dismiss the current tab.
+        guard case .returning = phase, let session, session.model.isPresented else { return }
+        if focus.state(session.panel) != .ready { focus.activate(session.panel) }
+        resumeIfFocused()
+    }
+
+    private func lockPending() {
+        let id = tabID
+        leave(force: true)
+        if let tab = tabs.first(where: { $0.id == id }) { phase = .locked(tab) }
     }
 
     func resumeIfFocused() {
@@ -181,28 +286,11 @@ final class ShelfVault: ObservableObject {
               focus.state(session.panel) == .ready, session.vault.isUnlocked else { return }
         deadline?.cancel()
         deadline = nil
-        switch request {
-        case .open(let tab):
-            phase = .open(tab)
-            selected = entries.first?.id
-        case .protect(let board):
-            phase = .moving(board)
-            let token = generation
-            task = Task { [weak self, weak session] in
-                guard let self, let session else { return }
-                do {
-                    try await session.transferToVault(board: board)
-                    guard self.generation == token else { return }
-                    session.vault.lock()
-                    guard let tab = self.tabs.first(where: { $0.id == board.id }) else { self.leave(); return }
-                    self.phase = .locked(tab)
-                } catch {
-                    guard self.generation == token else { return }
-                    session.vault.lock()
-                    self.phase = .failed(request, error.localizedDescription)
-                }
-            }
-        }
+        guard case .open(let tab) = request, session.vault.scope == tab.id, session.vault.hasGrant(for: tab.id)
+        else { lockPending(); return }
+        log.debug("tab-opened")
+        phase = .open(tab)
+        selected = entries.first?.id
     }
 
     func resign() {
@@ -213,8 +301,14 @@ final class ShelfVault: ObservableObject {
         phase = .locked(tab)
     }
 
-    func leave() {
-        guard active else { return }
+    func lock(_ id: UUID) {
+        if tabID == id { lockPending() }
+        session?.vault.revoke(id)
+    }
+
+    func leave(force: Bool = false) {
+        guard active, force || !moving else { return }
+        if busy { log.debug("pending-request-dismissed") }
         clear()
         session?.vault.lock()
     }
@@ -239,7 +333,8 @@ final class ShelfVault: ObservableObject {
     }
 
     func manage(add: Bool) {
-        guard case .open(let tab) = phase, let session, session.vault.isUnlocked else { return }
+        guard case .open(let tab) = phase, let session, session.vault.isUnlocked,
+              session.vault.hasGrant(for: tab.id) else { return }
         // Hand the authenticated session to the dedicated editor. Leaving
         // ordinary shelf navigation never implicitly authorizes this path.
         clear()
@@ -262,6 +357,7 @@ final class ShelfVault: ObservableObject {
 
     func key(_ event: NSEvent) -> Bool {
         guard active, let session else { return false }
+        if moving { return true }
         let code = Int(event.keyCode)
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if flags == .command {
@@ -270,7 +366,7 @@ final class ShelfVault: ObservableObject {
             if code == kVK_ANSI_C, let selected { copy(selected); return true }
             if code == kVK_ANSI_N { manage(add: true); return true }
             if code == kVK_ANSI_F { session.model.header.search(""); return true }
-            if code == kVK_ANSI_L { resign(); return true }
+            if code == kVK_ANSI_L, let tabID, !moving { lock(tabID); return true }
             return false
         }
         guard flags.isEmpty else { return false }
