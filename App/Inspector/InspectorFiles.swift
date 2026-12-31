@@ -4,6 +4,7 @@ import Quartz
 struct InspectorFiles: View {
     @Binding var paths: [String]
     var editing = false
+    var protected = false
     @State private var selection: Int? = 0
 
     var body: some View {
@@ -45,13 +46,16 @@ struct InspectorFiles: View {
                     InspectorFile(path: path).id(path)
                     Divider()
                     HStack(spacing: 10) {
-                        Text(verbatim: path)
-                            .lineLimit(1).truncationMode(.middle)
-                            .textSelection(.enabled)
-                            .help(path)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // Keep private copies on Capyko's protected pasteboard route.
+                        Group {
+                            if protected { Text(verbatim: path) }
+                            else { Text(verbatim: path).textSelection(.enabled) }
+                        }
+                        .lineLimit(1).truncationMode(.middle)
+                        .help(path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         if editing {
                             Button(tr("Указать путь…", "Locate…")) { locate(selection) }
                                 .fixedSize()
@@ -113,9 +117,11 @@ private struct InspectorFile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             let path = path
-            readable = await Task.detached(priority: .userInitiated) {
+            let available = await Task.detached(priority: .userInitiated) {
                 path.hasPrefix("/") && FileManager.default.isReadableFile(atPath: path)
             }.value
+            guard !Task.isCancelled else { return }
+            readable = available
         }
     }
 }

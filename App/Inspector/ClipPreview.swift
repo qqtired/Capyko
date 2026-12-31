@@ -71,20 +71,7 @@ struct ClipPreview: View {
         case .image:
             InspectorImage(data: content.png, liveText: !protected)
         case .files:
-            if protected {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(content.paths.indices, id: \.self) { index in
-                            Label {
-                                VStack(alignment: .leading) {
-                                    Text(verbatim: (content.paths[index] as NSString).lastPathComponent).font(.headline)
-                                    Text(verbatim: content.paths[index]).foregroundStyle(.secondary)
-                                }
-                            } icon: { Image(systemName: "doc") }
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                }
-            } else { InspectorFiles(paths: .constant(content.paths)) }
+            InspectorFiles(paths: .constant(content.paths), protected: protected)
         case .color:
             InspectorColor(input: .constant(content.text))
                 .allowsHitTesting(!protected)

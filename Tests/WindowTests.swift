@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Quartz
 import SwiftUI
 import XCTest
 import CryptoKit
@@ -1280,6 +1281,116 @@ extension WindowTests {
 }
 
 extension WindowTests {
+    func testProtectedFilesUseQuickLookOnSpaceAndReleaseOnLock() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let pdf = directory.appendingPathComponent("Маршрут.pdf")
+        let note = directory.appendingPathComponent("Список.txt")
+        let missing = directory.appendingPathComponent("Билеты.txt")
+        let title = NSTextField(labelWithString: "Luzern   →   Zürich\n09:15    •    Gleis 4")
+        title.font = .systemFont(ofSize: 24, weight: .medium)
+        title.alignment = .center
+        title.textColor = .black
+        title.frame = CGRect(x: 0, y: 0, width: 360, height: 140)
+        try title.dataWithPDF(inside: title.bounds).write(to: pdf)
+        try Data("Train schedule".utf8).write(to: note)
+
+        let key = SymmetricKey(size: .bits256)
+        var approvals = 0
+        let store = VaultStore(directory: directory, authenticate: { approvals += 1 }, loadKey: { _ in key })
+        try await store.unlock()
+        let id = try store.createBoard(name: "Travel", contents: [
+            .init(kind: .files, paths: [pdf.path]),
+            .init(kind: .files, paths: [note.path, pdf.path]),
+            .init(kind: .files, paths: [missing.path])
+        ])
+        store.lock()
+        let board = NSPasteboard.withUniqueName()
+        let app = try Session(demo: true, testingBoard: board, testingVault: store)
+        let language = AppLanguage.current
+        app.start(offline: true)
+        defer { app.stop(); board.releaseGlobally(); AppLanguage.current = language }
+        app.options.wasWelcomed = true
+        app.options.appearance = .dark
+        app.options.language = .ru
+        let route = app.model.protection
+        route.focus = .init(state: { _ in .ready }, activate: { _ in })
+        let shelf = try XCTUnwrap(app.panel.contentView)
+        app.model.open()
+        app.model.header.switchBoard(id)
+        try await settle(shelf)
+        XCTAssertTrue(route.opened)
+        XCTAssertNil(app.preview)
+        let before = board.changeCount
+
+        func press(_ code: Int) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: app.panel.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code)))
+            XCTAssertTrue(app.handle(event))
+        }
+        func quickLook(_ view: NSView) -> QLPreviewView? {
+            if let preview = view as? QLPreviewView { return preview }
+            return view.subviews.lazy.compactMap(quickLook).first
+        }
+        func currentFile() async throws -> QLPreviewView {
+            let root = try XCTUnwrap(app.preview?.contentView)
+            for _ in 0..<100 {
+                root.layoutSubtreeIfNeeded()
+                if let view = quickLook(root), view.previewItem != nil { return view }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return try XCTUnwrap(quickLook(root))
+        }
+        try press(kVK_Space)
+        let panel = try XCTUnwrap(app.preview)
+        XCTAssertEqual(panel.sharingType, .none)
+        if ProcessInfo.processInfo.environment["CAPYKO_SNAPSHOTS"] != nil {
+            let root = try XCTUnwrap(panel.contentView)
+            try await settle(root)
+            try await Task.sleep(for: .milliseconds(500))
+            try save(root, name: "private-file-space")
+        }
+        let first = try await currentFile()
+        XCTAssertEqual(first.previewItem?.previewItemURL?.path, pdf.path)
+        try press(kVK_RightArrow)
+        let second = try await currentFile()
+        XCTAssertTrue(app.preview === panel)
+        XCTAssertEqual(second.previewItem?.previewItemURL?.path, note.path)
+        XCTAssertNil(first.previewItem)
+        try press(kVK_RightArrow)
+        let unavailable = try XCTUnwrap(panel.contentView)
+        try await settle(unavailable)
+        XCTAssertNil(quickLook(unavailable))
+        XCTAssertNil(second.previewItem)
+        try Data("Restored file".utf8).write(to: missing)
+        try press(kVK_Space)
+        XCTAssertNil(app.preview)
+        try press(kVK_Space)
+        let restored = try await currentFile()
+        XCTAssertEqual(restored.previewItem?.previewItemURL?.path, missing.path)
+        route.lock(id)
+        try await settle(shelf)
+        XCTAssertNil(app.preview)
+        XCTAssertNil(restored.previewItem)
+        try press(kVK_Space)
+        XCTAssertNil(app.preview)
+        XCTAssertEqual(approvals, 2)
+        app.model.header.switchBoard(id)
+        try await settle(shelf)
+        try press(kVK_Space)
+        let reopened = try await currentFile()
+        XCTAssertEqual(reopened.previewItem?.previewItemURL?.path, pdf.path)
+        app.model.header.switchBoard(nil)
+        try await settle(shelf)
+        XCTAssertNil(reopened.previewItem)
+        XCTAssertNil(app.previewID)
+        XCTAssertEqual(approvals, 3)
+        XCTAssertEqual(board.changeCount, before)
+        let count = try await app.library.stats().count
+        XCTAssertEqual(count, 0)
+    }
+
     func testProtectedPreviewUsesCardStripAndTracksClicksAndArrows() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let key = SymmetricKey(size: .bits256)
