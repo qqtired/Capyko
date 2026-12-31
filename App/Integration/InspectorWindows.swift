@@ -149,11 +149,12 @@ extension Session {
                       y: min(panel.maxY + 12, bounds.maxY - h), width: width, height: h)
     }
 
-    private func presentTool<V: View>(_ title: String, size: CGSize, content: V) {
+    private func presentTool<V: View>(_ title: @autoclosure @escaping () -> String, size: CGSize, content: V) {
         guard tool == nil else { tool?.bringForward(); return }
         closePreview()
-        let window = UtilityWindow(title, content: content.environment(\.locale, options.language.locale),
+        let window = UtilityWindow(title(), content: LocalizedTool(options: options, content: content),
                                    size: size, options: options)
+        window.localizedTitle = title
         tool = window
         if model.isPresented {
             window.level = .floating
@@ -228,6 +229,16 @@ extension Session {
                 presentTool(tr("Работа с текстом", "Text tools"), size: .init(width: 700, height: 542), content: view)
             } catch { model.report(error) }
         }
+    }
+}
+
+// Changing language must not recreate the editor or clear a draft.
+private struct LocalizedTool<Content: View>: View {
+    @ObservedObject var options: Options
+    let content: Content
+
+    var body: some View {
+        content.environment(\.locale, options.language.locale)
     }
 }
 

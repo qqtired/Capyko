@@ -1516,9 +1516,10 @@ extension WindowTests {
     func testAboutUpdateControlsInBothLanguages() async throws {
         let old = AppLanguage.current
         defer { AppLanguage.current = old }
+        let next = (Int(Product.build) ?? 0) + 1
         let phases: [(String, AppUpdates.Phase)] = [
-            ("idle", .idle), ("ready", .ready(24)), ("current", .current),
-            ("checking", .checking), ("download", .downloading(24)),
+            ("idle", .idle), ("ready", .ready(next)), ("current", .current),
+            ("checking", .checking), ("download", .downloading(next)),
             ("retry", .failed(.network)), ("integrity", .failed(.integrity)), ("install", .failed(.installation))
         ]
         for (locale, dark) in [(AppLanguage.ru, true), (.ru, false), (.en, false)] {
@@ -1539,5 +1540,65 @@ extension WindowTests {
                 }
             }
         }
+    }
+}
+
+extension WindowTests {
+    func testMenuLanguageSwitchUpdatesExistingWindowsAndRememberedSetting() async throws {
+        let app = try Session(demo: true)
+        let old = AppLanguage.current
+        defer { app.stop(); AppLanguage.current = old }
+        app.start(offline: true)
+        app.options.language = .ru
+        let menu = NSMenu()
+        func languageMenu() throws -> NSMenu {
+            app.menuNeedsUpdate(menu)
+            let parent = try XCTUnwrap(menu.items.first { $0.identifier?.rawValue == "capyko.language" })
+            let children = try XCTUnwrap(parent.submenu)
+            XCTAssertEqual(children.items.count, 3)
+            XCTAssertEqual(children.items.filter { $0.state == .on }.map(\.title), [app.options.language.title])
+            return children
+        }
+        let first = try languageMenu()
+        XCTAssertEqual(first.items.map(\.title), ["Как в системе", "Русский", "English"])
+        first.performActionForItem(at: 2)
+        XCTAssertEqual(app.options.language, .en)
+        XCTAssertEqual(PreferencesPage.about.label, "About")
+        app.options.wasWelcomed = true
+        app.settings = UtilityWindow("Settings", content: EmptyView(), size: .init(width: 940, height: 718),
+                                     options: app.options, resizable: true)
+        defer { app.settings?.close() }
+        app.edit(nil)
+        try await settle(try XCTUnwrap(app.panel.contentView))
+        let editor = try XCTUnwrap(app.tool)
+        defer { editor.close() }
+        XCTAssertEqual(editor.title, "New card")
+        let english = try languageMenu()
+        XCTAssertEqual(english.items.map(\.title), ["System default", "Русский", "English"])
+        XCTAssertTrue(menu.items.contains { $0.title == "Open panel" })
+        XCTAssertFalse(menu.items.contains { $0.title == "Настройки…" })
+        english.performActionForItem(at: 1)
+        XCTAssertEqual(app.options.language, .ru)
+        XCTAssertEqual(app.settings?.title, "Настройки")
+        XCTAssertTrue(editor === app.tool)
+        XCTAssertEqual(editor.title, "Новая карточка")
+        let russian = try languageMenu()
+        XCTAssertTrue(menu.items.contains { $0.title == "Открыть панель" })
+        russian.performActionForItem(at: 0)
+        XCTAssertEqual(app.options.language, .system)
+        _ = try languageMenu()
+        let store = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let preferences = Options(store: store)
+        preferences.language = .en
+        XCTAssertEqual(Options(store: store).language, .en)
+        XCTAssertEqual(AppLanguage.current.locale.identifier, "en_US")
+    }
+
+    func testAuthorLinksUseTheBundledChannelAvatar() throws {
+        XCTAssertEqual(Product.authorChannel.absoluteString, "https://t.me/tiredaboutai")
+        XCTAssertEqual(Product.authorWebsite.absoluteString, "https://tired.solutions/")
+        let image = try XCTUnwrap(NSImage(named: "AuthorChannel"))
+        XCTAssertGreaterThan(image.size.width, 72)
+        XCTAssertEqual(image.size.width, image.size.height)
     }
 }

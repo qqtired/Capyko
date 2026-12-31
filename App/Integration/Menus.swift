@@ -7,6 +7,7 @@ extension Session: NSMenuDelegate {
         let settings = ActionItem(tr("Настройки…", "Settings…")) { [weak self] in self?.showSettings() }
         settings.keyEquivalent = ","
         app.addItem(settings)
+        app.addItem(languageMenuItem())
         app.addItem(.separator())
         app.addItem(withTitle: tr("Завершить Capyko", "Quit Capyko"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.addItem(withTitle: Product.name, action: nil, keyEquivalent: "").submenu = app
@@ -23,6 +24,25 @@ extension Session: NSMenuDelegate {
         window.addItem(withTitle: tr("Закрыть", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         main.addItem(withTitle: window.title, action: nil, keyEquivalent: "").submenu = window
         NSApp.mainMenu = main
+    }
+
+    private func languageMenuItem() -> NSMenuItem {
+        let title = tr("Язык / Language", "Language")
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parent.identifier = .init("capyko.language")
+        parent.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        let languages = NSMenu(title: title)
+        for language in AppLanguage.allCases {
+            let item = ActionItem(language.title) { [weak self] in
+                guard let self, self.options.language != language else { return }
+                self.options.language = language
+            }
+            item.identifier = .init("capyko.language.\(language.rawValue)")
+            item.state = options.language == language ? .on : .off
+            languages.addItem(item)
+        }
+        parent.submenu = languages
+        return parent
     }
 
     func statusChanged() {
@@ -101,6 +121,7 @@ extension Session: NSMenuDelegate {
             menu.addItem(.separator())
             add(tr("Настройки…", "Settings…"), "gearshape") { $0.showSettings() }
         }
+        menu.addItem(languageMenuItem())
         add(tr("Завершить Capyko", "Quit Capyko"), "power") { _ in NSApp.terminate(nil) }
     }
 }

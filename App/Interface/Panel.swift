@@ -290,6 +290,7 @@ final class Notice {
 final class UtilityWindow: NSWindow, NSWindowDelegate {
     var didClose: (() -> Void)?
     var screenChanged: (() -> Void)?
+    var localizedTitle: (() -> String)?
 
     init<V: View>(_ title: String, content: V, size: CGSize, options: Options, resizable: Bool = false) {
         var style: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]

@@ -4,6 +4,14 @@ import os
 enum AppLanguage: String, CaseIterable, Sendable {
     case system, ru, en
 
+    var title: String {
+        switch self {
+        case .system: tr("Как в системе", "System default")
+        case .ru: "Русский"
+        case .en: "English"
+        }
+    }
+
     var isRussian: Bool {
         switch self {
         case .system: Locale.preferredLanguages.first?.hasPrefix("ru") == true
@@ -28,7 +36,8 @@ func tr(_ ru: String, _ en: String) -> String { AppLanguage.current.isRussian ? 
 
 enum Product {
     static let name = "Capyko"
-    static let author = "Roman (Tired)"
+    static let authorChannel = URL(string: "https://t.me/tiredaboutai")!
+    static let authorWebsite = URL(string: "https://tired.solutions/")!
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0" }
     static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1" }
 }

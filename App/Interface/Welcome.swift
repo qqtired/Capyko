@@ -12,9 +12,7 @@ struct Welcome: View {
             HStack {
                 Spacer()
                 Picker(tr("Язык", "Language"), selection: $options.language) {
-                    Text(tr("Как в системе", "System")).tag(AppLanguage.system)
-                    Text("Русский").tag(AppLanguage.ru)
-                    Text("English").tag(AppLanguage.en)
+                    ForEach(AppLanguage.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
                 }.labelsHidden().frame(width: 146)
             }
             Spacer(minLength: 0)

@@ -49,12 +49,31 @@ struct AboutContent: View {
             .buttonBorderShape(.capsule)
             .padding(.top, 20)
             Spacer()
-            Text(tr("Автор — \(Product.author)", "Created by \(Product.author)"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 25)
+            authorLinks.padding(.bottom, 22)
         }
         .sheet(isPresented: $showingLicense) { LicenseSheet() }
+    }
+
+    private var authorLinks: some View {
+        HStack(spacing: 0) {
+            AuthorLink(destination: Product.authorChannel,
+                       title: tr("уставший про ии", "@tiredaboutai"),
+                       subtitle: tr("Канал автора в Telegram", "Creator’s Telegram channel")) {
+                Image("AuthorChannel").renderingMode(.original).resizable()
+                    .interpolation(.high).scaledToFill().clipShape(Circle())
+            }
+            .accessibilityIdentifier("about.channel")
+            Divider().frame(height: 27)
+            AuthorLink(destination: Product.authorWebsite, title: "tired.solutions",
+                       subtitle: tr("Сайт Романа Смирнова", "Roman Smirnov’s website")) {
+                Image(systemName: "globe").font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.primary.opacity(0.06), in: Circle())
+            }
+            .accessibilityIdentifier("about.website")
+        }
+        .frame(width: 440)
     }
 
     private var artwork: some View {
@@ -94,6 +113,39 @@ struct AboutContent: View {
             .background(.regularMaterial, in: Circle())
             .overlay(Circle().stroke(.primary.opacity(0.09), lineWidth: 0.7))
             .offset(x: x, y: y)
+    }
+}
+
+private struct AuthorLink<Icon: View>: View {
+    let destination: URL
+    let title: String
+    let subtitle: String
+    @ViewBuilder let icon: () -> Icon
+    @State private var hovered = false
+
+    var body: some View {
+        Link(destination: destination) {
+            HStack(spacing: 10) {
+                icon().frame(width: 36, height: 36).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(verbatim: title).fontWeight(.semibold)
+                        Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(.primary.opacity(hovered ? 0.06 : 0), in: .rect(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(destination.absoluteString)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("\(title), \(subtitle)")
     }
 }
 

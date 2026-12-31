@@ -20,6 +20,10 @@ extension Session {
     func presentSamples(_ purpose: SamplePurpose) {
         guard purpose == .lesson || !options.examplesDismissed else { return }
         samplePurpose = purpose
+        if let sample = preparedSample, sample.options.language != options.language {
+            sample.stop()
+            preparedSample = nil
+        }
         if let sample = preparedSample {
             tour = sample
             displaySamples(sample)

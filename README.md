@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.23/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.23">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.24/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.24">Release notes</a> &nbsp; · &nbsp;
   <a href="docs/INSTALL_AGENT.md">Installation guide</a> &nbsp; · &nbsp;
   <a href="PRIVACY.md">Privacy</a>
 </p>
@@ -22,13 +22,13 @@
 
 ## Get started
 
-1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.23/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
+1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.24/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
 2. Copy a few things with **⌘C**. Press **⇧⌘V** to open the shelf above the Dock. If that shortcut is already taken, choose another in **Settings → Shortcuts**.
 3. Start typing, or move through the cards with **←** and **→**. Press **Space** to preview. The preview follows your selection.
 4. Double-click a card or press **Return** to copy it. Back in your previous app, press **⌘V**. You can enable direct paste in **Settings → Pasting**.
 
 > [!IMPORTANT]
-> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.23/SHA256SUMS).
+> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.24/SHA256SUMS).
 
 If macOS cannot verify the developer, review the [first-launch and installation guide](docs/INSTALL_AGENT.md). The decision to open a trusted download belongs to you.
 
@@ -37,6 +37,12 @@ If macOS cannot verify the developer, review the [first-launch and installation 
 Turn on **Update on quit** in **Settings → About** or enable automatic updates during setup. Capyko checks GitHub once a day while running, verifies the publisher signature and the downloaded application, and installs the update when you quit. Reopen Capyko to start the new version. Beta 13 users need to install the DMG once. Updates require no developer tools.
 
 For a manual update, go to **Settings → About** and click **Check now**. If an update is ready, select **Quit and update**, then reopen Capyko. On builds 14–22, open **Updates** first. Hiding the shelf keeps the app running.
+
+### Language and creator
+
+Click the Capyko menu bar icon and choose **Language**. Pick English, Русский or System default. Your choice takes effect immediately and persists across launches. The same setting appears during setup and under **Settings → General**.
+
+Find the [creator’s Telegram channel](https://t.me/tiredaboutai) and [Roman Smirnov’s website](https://tired.solutions/) at the bottom of **Settings → About**.
 
 ## Snippets, shelf placement and private boards
 

@@ -236,7 +236,12 @@ final class Session: NSObject, ObservableObject {
         if retranslate {
             panel.contentView?.needsDisplay = true
             settings?.title = tr("Настройки", "Settings")
-            tool?.title = Product.name
+            if let tool, let title = tool.localizedTitle { tool.title = title() }
+            protectedWindow?.title = tr("Защищённые доски", "Protected Boards")
+            if preview != nil {
+                if model.protection.opened { showProtectedPreview() }
+                else if let card = model.primary { showPreview(card) }
+            }
         }
         let resized = oldExtent != options.shelfExtent || oldPosition != options.shelfPosition
         let toolLevel: NSWindow.Level = options.shelfPinned && model.isPresented ? .floating : .normal
