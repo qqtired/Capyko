@@ -378,7 +378,7 @@ final class VaultTextView: NSTextView {
     }
 }
 
-private struct VaultEditor: NSViewRepresentable {
+struct VaultEditor: NSViewRepresentable {
     @Binding var text: String
     let label: String
     let singleLine: Bool

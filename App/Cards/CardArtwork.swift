@@ -45,7 +45,15 @@ final class CardArtwork {
         for id in ids { cache.removeObject(forKey: id as NSUUID) }
     }
 
-    @MainActor static func resolve(_ key: Key, load: () async throws -> ClipContent) async -> CardArtwork? {
+    @MainActor static func resolve(_ key: Key, protected: Bool = false,
+                                   load: () async throws -> ClipContent) async -> CardArtwork? {
+        // A protected thumbnail belongs only to its visible view. Never look up
+        // this ID in the shared cache, request link metadata or invoke Quick Look.
+        if protected {
+            guard key.kind == .image, let bytes = try? await load().png,
+                  let image = await thumbnail(bytes, pixels: key.pixels), !Task.isCancelled else { return nil }
+            return CardArtwork(key: key, image: image, backdrop: await softBackdrop(for: image))
+        }
         guard key.kind != .link || key.fetchLinks else { return nil }
         if let hit = cache.object(forKey: key.id as NSUUID), hit.key == key,
            key.kind != .link || -hit.created.timeIntervalSinceNow < (hit.title == nil && hit.image == nil ? 60 : 900) {

@@ -3,8 +3,8 @@ import Carbon.HIToolbox
 import Combine
 import os
 
-/// Routes only the shelf. Protected content never becomes a normal Card or
-/// a ClipQuery result. Each tab gets its own fixed five-minute authorization.
+/// Only the open shelf has temporary card metadata. Protected content never
+/// enters the public library, selection, queue, search or paste history.
 @MainActor
 final class ShelfVault: ObservableObject {
     enum Request: Equatable {
@@ -32,7 +32,12 @@ final class ShelfVault: ObservableObject {
     @Published private(set) var tabs: [VaultTab] = []
     @Published private(set) var deadlines: [UUID: ContinuousClock.Instant] = [:]
     @Published private(set) var selected: UUID?
-    @Published private(set) var expanded = false
+    @Published private(set) var cards: [Card] = []
+    var anchor: (id: UUID, center: CGPoint)?
+    enum Editor: Equatable { case text, title(UUID) }
+    @Published private(set) var editor: Editor?
+    @Published var draft = ""
+    @Published private(set) var editError: String?
     private weak var session: Session?
     private var task: Task<Void, Never>?
     // Diagnostics are constant event names only, never clipboard data, board
@@ -233,7 +238,7 @@ final class ShelfVault: ObservableObject {
                 }
                 if !session.offline { session.observeOutside() }
                 phase = .open(target)
-                selected = entries.first?.id
+                reloadCards()
                 log.debug("tab-opened")
                 if !hasFocus {
                     focus.activate(session.panel)
@@ -310,31 +315,117 @@ final class ShelfVault: ObservableObject {
         generation = UUID()
         task?.cancel()
         task = nil
+        if case .deletePrivate = session?.model.confirmation { session?.model.confirmation = nil }
+        session?.closePreview()
+        cancelEditor()
+        anchor = nil
+        cards = []
         phase = .inactive
-        expanded = false
         selected = nil
         if let session { session.panel.sharingType = session.options.hideDuringScreenSharing ? .none : .readOnly }
     }
 
-    func closePreview() { expanded = false }
+    func togglePreview() {
+        guard let session, opened, editor == nil else { return }
+        if session.previewPendingOrVisible { session.closePreview() }
+        else { session.showProtectedPreview() }
+    }
+
+    private func reloadCards(select id: UUID? = nil) {
+        guard let tabID, opened else { return }
+        let items = entries
+        let ordered = items.filter { $0.starred == true } + items.filter { $0.starred != true }
+        cards = ordered.map { $0.displayCard(on: tabID) }
+        let target = id ?? selected
+        selected = cards.first(where: { $0.id == target })?.id ?? cards.first?.id
+    }
+
+    func beginEditor(_ mode: Editor) {
+        guard opened, editor == nil else { return }
+        session?.closePreview()
+        editError = nil
+        if case .title(let id) = mode {
+            guard let item = entries.first(where: { $0.id == id }) else { return }
+            draft = item.title ?? ""
+        } else { draft = "" }
+        editor = mode
+    }
+
+    func cancelEditor() {
+        editor = nil
+        draft = ""
+        editError = nil
+    }
+
+    func saveEditor() {
+        guard opened, let id = tabID, let session, let editor else { return }
+        do {
+            switch editor {
+            case .text:
+                guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                let added = try session.vault.add(.init(kind: .text, text: draft), to: id)
+                reloadCards(select: added)
+            case .title(let entry):
+                let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                try session.vault.updateEntry(entry, on: id) { $0.title = title.isEmpty ? nil : title }
+                reloadCards(select: entry)
+            }
+            cancelEditor()
+        } catch { if opened { editError = error.localizedDescription } }
+    }
+
+    func favorite(_ id: UUID) {
+        guard opened, let session, let tabID else { return }
+        do {
+            try session.vault.updateEntry(id, on: tabID) { $0.starred = $0.starred != true }
+            reloadCards()
+        } catch { session.notice(error.localizedDescription) }
+    }
+
+    func requestDelete(_ id: UUID) {
+        guard let session, entries.contains(where: { $0.id == id }) else { return }
+        session.closePreview()
+        session.model.confirmation = .deletePrivate(id)
+    }
+
+    func confirmDelete(_ id: UUID) {
+        guard let session, session.model.confirmation == .deletePrivate(id), let tabID, opened else { return }
+        session.model.confirmation = nil
+        do {
+            try session.vault.removeEntry(id, from: tabID)
+            reloadCards()
+        } catch { session.notice(error.localizedDescription) }
+    }
+
+    func menu(for id: UUID) -> NSMenu? {
+        guard let card = cards.first(where: { $0.id == id }), let tabID, opened else { return nil }
+        let menu = NSMenu()
+        func item(_ title: String, _ symbol: String, _ action: @escaping (ShelfVault) -> Void) {
+            menu.addItem(ActionItem(title, symbol: symbol) { [weak self] in
+                guard let self, self.opened, self.tabID == tabID else { return }
+                action(self)
+            })
+        }
+        item(tr("Копировать", "Copy"), "doc.on.doc") { $0.copy(id) }
+        item(tr("Предпросмотр", "Preview"), "eye") { $0.togglePreview() }
+        item(tr("Переименовать", "Rename"), "character.cursor.ibeam") { $0.beginEditor(.title(id)) }
+        menu.addItem(.separator())
+        let star = card.starredIn.contains(tabID)
+        item(star ? tr("Убрать из избранного", "Remove from favorites") : tr("В избранное", "Add to favorites"),
+             star ? "star.slash" : "star") { $0.favorite(id) }
+        item(tr("Удалить", "Delete"), "trash") { $0.requestDelete(id) }
+        return menu
+    }
 
     func returnToHistory() {
         leave()
         session?.model.header.switchBoard(nil)
     }
 
-    func manage(add: Bool) {
-        guard case .open(let tab) = phase, let session, session.vault.isUnlocked,
-              session.vault.hasGrant(for: tab.id) else { return }
-        // Hand the authenticated session to the dedicated editor. Leaving
-        // ordinary shelf navigation never implicitly authorizes this path.
-        clear()
-        session.privateBoards().show(board: tab.id, addText: add)
-    }
-
     func select(_ id: UUID) {
-        guard entries.contains(where: { $0.id == id }) else { return }
+        guard id != selected, cards.contains(where: { $0.id == id }) else { return }
         selected = id
+        session?.refreshPreview()
     }
 
     func copy(_ id: UUID) {
@@ -351,11 +442,17 @@ final class ShelfVault: ObservableObject {
         if moving { return true }
         let code = Int(event.keyCode)
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if editor != nil {
+            if code == kVK_Escape { cancelEditor(); return true }
+            if code == kVK_Return && (flags == .command || editor != .text) { saveEditor(); return true }
+            if code == kVK_ANSI_L && flags == .command, let tabID { lock(tabID); return true }
+            return false
+        }
         if flags == .command {
             let numbers = [kVK_ANSI_1,kVK_ANSI_2,kVK_ANSI_3,kVK_ANSI_4,kVK_ANSI_5,kVK_ANSI_6,kVK_ANSI_7,kVK_ANSI_8,kVK_ANSI_9]
             if let index = numbers.firstIndex(of: code) { session.model.switchTab(index); return true }
             if code == kVK_ANSI_C, let selected { copy(selected); return true }
-            if code == kVK_ANSI_N { manage(add: true); return true }
+            if code == kVK_ANSI_N { beginEditor(.text); return true }
             if code == kVK_ANSI_F { session.model.header.search(""); return true }
             if code == kVK_ANSI_L, let tabID, !moving { lock(tabID); return true }
             return false
@@ -363,17 +460,19 @@ final class ShelfVault: ObservableObject {
         guard flags.isEmpty else { return false }
         switch code {
         case kVK_Escape:
-            if expanded { expanded = false } else { leave() }
+            if session.previewPendingOrVisible { session.closePreview() } else { leave() }
         case kVK_Return, kVK_ANSI_KeypadEnter:
             if event.isARepeat { return true }
             if let selected { copy(selected) } else { proceed() }
         case kVK_Space:
-            if selected != nil && !event.isARepeat { expanded.toggle() }
+            if selected != nil && !event.isARepeat { togglePreview() }
+        case kVK_Delete, kVK_ForwardDelete:
+            if let selected, !event.isARepeat { requestDelete(selected) }
         case kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow:
-            let list = entries
+            let list = cards
             if let index = list.firstIndex(where: { $0.id == selected }) {
                 let step = (code == kVK_UpArrow || code == kVK_LeftArrow) ? -1 : 1
-                selected = list[min(max(0, index + step), list.count - 1)].id
+                select(list[min(max(0, index + step), list.count - 1)].id)
             }
         default: return false
         }

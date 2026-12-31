@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.20/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.20">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.21/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.21">Release notes</a> &nbsp; · &nbsp;
   <a href="docs/INSTALL_AGENT.md">Installation guide</a> &nbsp; · &nbsp;
   <a href="PRIVACY.md">Privacy</a>
 </p>
@@ -22,13 +22,13 @@
 
 ## Get started
 
-1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.20/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
+1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.21/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
 2. Copy a few things with **⌘C**. Press **⇧⌘V** to open the shelf above the Dock. If that shortcut is already taken, choose another in **Settings → Shortcuts**.
 3. Start typing, or move through the cards with **←** and **→**. Press **Space** to preview. The preview follows your selection.
 4. Double-click a card or press **Return** to copy it. Back in your previous app, press **⌘V**. You can enable direct paste in **Settings → Pasting**.
 
 > [!IMPORTANT]
-> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.20/SHA256SUMS).
+> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.21/SHA256SUMS).
 
 If macOS cannot verify the developer, review the [first-launch and installation guide](docs/INSTALL_AGENT.md). The decision to open a trusted download belongs to you.
 
@@ -41,6 +41,7 @@ Starting with Beta 14, enable **Automatically update on quit** during setup or i
 - **Snippets** is available from the menu bar and the speech bubble on the shelf. Add a trigger and its reply, turn on expansion in Capyko and type `(greeting)` in the test field. Enable external expansion separately and allow Accessibility to use it in supported editors. Password fields and ambiguous fields are skipped.
 - In **Settings → Appearance → Position**, choose the bottom, left or right edge. Drag the inner edge to resize. Pin the shelf to keep it open when you copy something or switch apps. Press Escape or the panel shortcut to dismiss it deliberately.
 - Right-click a board, choose **Protect Board** and confirm above the tab. Touch ID or your Mac password opens that board for five minutes. The countdown stays on its tab when you switch boards. Right-click for **Lock Now** or **Remove Protection**. Removing protection always requires a fresh confirmation. The board keeps its position and its cards are included in normal exports again.
+- Protected boards use the same cards as the rest of the shelf. Press **Space** for the floating preview, click another card or use the arrow keys to browse. **Space** or **Escape** closes the preview. Press **⌘N** to add private text.
 - Choose **Settings → Appearance → Panel color** for six tints, a custom color or the system background. The shelf previews your choice as you go.
 - Use **Protected Boards** in the macOS menu bar to manage old boards. Rename a hidden Beta 15 board there to make its tab visible. The first unlock on a new build can require additional login Keychain approvals.
 - Protected cards leave history, regular boards, favorites, search, recent items, the queue and regular exports. Copying makes the item available on the Mac clipboard for pasting. It stays out of Capyko history. [Read about protected board storage](PRIVACY.md).

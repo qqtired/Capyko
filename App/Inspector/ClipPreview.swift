@@ -7,6 +7,7 @@ struct ClipPreview: View {
     let onCopy: () -> Void
     let onClose: () -> Void
     var learning = false
+    var protected = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,8 +42,10 @@ struct ClipPreview: View {
                 .lineLimit(1)
                 Spacer(minLength: 0)
                 if !learning {
-                    Button(action: onEdit) {
-                        Label(tr("Изменить", "Edit"), systemImage: "pencil")
+                    if !protected {
+                        Button(action: onEdit) {
+                            Label(tr("Изменить", "Edit"), systemImage: "pencil")
+                        }
                     }
                     Button(action: onCopy) {
                         Label(tr("Копировать", "Copy"), systemImage: "doc.on.doc")
@@ -59,17 +62,32 @@ struct ClipPreview: View {
                 .background(Color(nsColor: .textBackgroundColor).opacity(0.75))
         }
         .background(.regularMaterial)
+        .privacySensitive(protected)
         .frame(minWidth: 560, idealWidth: 650, minHeight: 320, idealHeight: 430)
     }
 
     @ViewBuilder private var preview: some View {
         switch content.kind {
         case .image:
-            InspectorImage(data: content.png, liveText: true)
+            InspectorImage(data: content.png, liveText: !protected)
         case .files:
-            InspectorFiles(paths: .constant(content.paths))
+            if protected {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(content.paths.indices, id: \.self) { index in
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text(verbatim: (content.paths[index] as NSString).lastPathComponent).font(.headline)
+                                    Text(verbatim: content.paths[index]).foregroundStyle(.secondary)
+                                }
+                            } icon: { Image(systemName: "doc") }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                }
+            } else { InspectorFiles(paths: .constant(content.paths)) }
         case .color:
             InspectorColor(input: .constant(content.text))
+                .allowsHitTesting(!protected)
         case .link:
             VStack(spacing: 0) {
                 if let url = ClipClassifier.link(content.text) {
@@ -79,17 +97,19 @@ struct ClipPreview: View {
                             .font(.title3.weight(.medium))
                             .lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Link(destination: url) {
-                            Label(tr("Открыть в браузере", "Open in browser"), systemImage: "arrow.up.right")
+                        if !protected {
+                            Link(destination: url) {
+                                Label(tr("Открыть в браузере", "Open in browser"), systemImage: "arrow.up.right")
+                            }
                         }
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 18)
                 }
-                InspectorText(content: content)
+                InspectorText(content: content, protected: protected)
             }
         case .text, .code:
-            InspectorText(content: content)
+            InspectorText(content: content, protected: protected)
         }
     }
 }

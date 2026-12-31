@@ -79,10 +79,21 @@ struct ShelfView: View {
 
     private func confirmation(_ request: ShelfConfirmation) -> some View {
         let quitting = request == .quit
-        let title = quitting ? tr("Завершить \(Product.name)?", "Quit \(Product.name)?")
-                             : tr("Удалить все примеры?", "Remove all examples?")
-        let detail = quitting ? tr("Запись новых копий остановится.", "Clipboard recording will stop.")
-                              : tr("Ваши карточки и доски останутся.", "Your cards and boards will stay.")
+        let title: String, detail: String, button: String
+        switch request {
+        case .quit:
+            title = tr("Завершить \(Product.name)?", "Quit \(Product.name)?")
+            detail = tr("Запись новых копий остановится.", "Clipboard recording will stop.")
+            button = tr("Завершить", "Quit")
+        case .removeExamples:
+            title = tr("Удалить все примеры?", "Remove all examples?")
+            detail = tr("Ваши карточки и доски останутся.", "Your cards and boards will stay.")
+            button = tr("Удалить все", "Remove all")
+        case .deletePrivate:
+            title = tr("Удалить карточку?", "Delete this card?")
+            detail = tr("Восстановить её не получится.", "This cannot be undone.")
+            button = tr("Удалить", "Delete")
+        }
         return ZStack {
             Color.black.opacity(0.40)
                 .contentShape(Rectangle())
@@ -113,10 +124,13 @@ struct ShelfView: View {
                     // The shelf can be non-key, so use the same plain button as the
                     // header controls and keep the confirmation visually distinct.
                     Button {
-                        if quitting { model.confirmQuit() }
-                        else { model.confirmExampleRemoval() }
+                        switch request {
+                        case .quit: model.confirmQuit()
+                        case .removeExamples: model.confirmExampleRemoval()
+                        case .deletePrivate(let id): protection.confirmDelete(id)
+                        }
                     } label: {
-                        Text(quitting ? tr("Завершить", "Quit") : tr("Удалить все", "Remove all"))
+                        Text(button)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: 30)
@@ -186,8 +200,12 @@ struct ShelfView: View {
             }
             .zIndex(2)
             .allowsHitTesting(model.lesson == nil || model.lesson == .examples || model.header.searching)
-            if protection.active {
-                ShelfVaultView(vault: protection, metrics: metrics, singleClick: options.singleClick)
+            if protection.opened, protection.editor == nil, !protection.cards.isEmpty {
+                row(metrics, protected: true)
+                    .privacySensitive()
+                    .transaction { $0.disablesAnimations = true }
+            } else if protection.active {
+                ShelfVaultView(vault: protection, metrics: metrics)
             } else if let message = model.failed {
                 VStack(spacing: 10) {
                     Text(verbatim: message)
@@ -262,18 +280,21 @@ struct ShelfView: View {
         .padding(.bottom, 30)
     }
 
-    private func row(_ metrics: ShelfMetrics) -> some View {
-        let split = model.cards.first?.isFavorite(in: model.query.board) == true
-            ? model.cards.first { !$0.isFavorite(in: model.query.board) }?.id : nil
-        let folded = model.favoritesCollapsed && model.favoriteCount > 0
+    private func row(_ metrics: ShelfMetrics, protected: Bool = false) -> some View {
+        let items = protected ? protection.cards : model.cards
+        let scope = protected ? protection.tabID : model.query.board
+        let split = items.first?.isFavorite(in: scope) == true
+            ? items.first { !$0.isFavorite(in: scope) }?.id : nil
+        let folded = !protected && model.favoritesCollapsed && model.favoriteCount > 0
+        let primary = protected ? protection.selected : model.selection.primary
         return ScrollViewReader { proxy in
             ScrollView(vertical ? .vertical : .horizontal) {
                 if vertical {
-                    LazyVStack(spacing: 0) { cards(metrics, split: split, folded: folded) }
+                    LazyVStack(spacing: 0) { cards(metrics, items: items, protected: protected, split: split, folded: folded) }
                         .padding(.top, 8).padding(.bottom, 22)
                         .frame(maxWidth: .infinity)
                 } else {
-                    LazyHStack(spacing: 0) { cards(metrics, split: split, folded: folded) }
+                    LazyHStack(spacing: 0) { cards(metrics, items: items, protected: protected, split: split, folded: folded) }
                         .padding(.horizontal, metrics.edge)
                         .padding(.top, metrics.top)
                         .padding(.bottom, max(10, metrics.height - metrics.header - metrics.side - metrics.top - 16))
@@ -282,9 +303,13 @@ struct ShelfView: View {
             .scrollIndicators(.hidden)
             .frame(maxHeight: .infinity, alignment: .top)
             .onChange(of: metrics.side) {
-                if let primary = model.selection.primary { proxy.scrollTo(primary) }
+                if let primary { proxy.scrollTo(primary) }
+            }
+            .onChange(of: protection.selected, initial: true) {
+                if protected, let primary { proxy.scrollTo(primary) }
             }
             .onChange(of: model.scrollRequest, initial: true) {
+                guard !protected else { return }
                 if folded && model.selection.primary == model.cards.first?.id {
                     proxy.scrollTo("foldedFavorites")
                 } else if let primary = model.selection.primary {
@@ -294,7 +319,7 @@ struct ShelfView: View {
         }
     }
 
-    @ViewBuilder private func cards(_ metrics: ShelfMetrics, split: UUID?, folded: Bool) -> some View {
+    @ViewBuilder private func cards(_ metrics: ShelfMetrics, items: [Card], protected: Bool, split: UUID?, folded: Bool) -> some View {
         if folded {
             FavoritesHandle(model: model, metrics: metrics, collapsed: true)
                 .padding(vertical ? .bottom : .trailing, max(15, metrics.gap * 0.65))
@@ -304,8 +329,9 @@ struct ShelfView: View {
                     .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
             }
         }
-        ForEach(model.cards) { card in
-            ShelfCard(model: model, options: options, card: card, side: metrics.side)
+        ForEach(items) { card in
+            ShelfCard(model: model, options: options, card: card, side: metrics.side, protected: protected,
+                      isPrivateSelection: protected && card.id == protection.selected)
                 .allowsHitTesting(model.lesson == nil || model.lesson == .examples)
                 .overlay {
                     if model.lesson != nil && model.lesson != .examples {
@@ -317,17 +343,20 @@ struct ShelfView: View {
                     }
                 }
                 .padding(vertical ? .top : .leading, card.id == split ? metrics.favoritesGap :
-                         (card.id == model.cards.first?.id ? 0 : metrics.gap))
+                         (card.id == items.first?.id ? 0 : metrics.gap))
                 .overlay(alignment: vertical ? .top : .leading) {
-                    if card.id == split {
+                    if card.id == split, protected {
+                        Divider().frame(width: vertical ? metrics.side : metrics.favoritesGap,
+                                        height: vertical ? metrics.favoritesGap : metrics.side)
+                    } else if card.id == split {
                         FavoritesHandle(model: model, metrics: metrics, collapsed: false)
                     }
                 }
                 .padding(.vertical, 7)
                 .id(card.id)
-                .onAppear { model.reached(card) }
+                .onAppear { if !protected { model.reached(card) } }
         }
-        if model.canFold && !folded && split == nil && model.favoriteCount > 0 {
+        if !protected && model.canFold && !folded && split == nil && model.favoriteCount > 0 {
             FavoritesHandle(model: model, metrics: metrics, collapsed: false)
         }
     }
@@ -397,37 +426,47 @@ private struct ShelfCard: View {
     @ObservedObject var options: Options
     let card: Card
     let side: CGFloat
+    let protected: Bool
+    let isPrivateSelection: Bool
     @State private var hovered = false
 
     var body: some View {
-        let primary = card.id == model.selection.primary
-        CardFace(card: card, side: side, selected: model.selection.ids.contains(card.id),
-                 starred: card.isFavorite(in: model.query.board), onBoard: model.query.board != nil,
+        let route = model.protection
+        let primary = protected ? isPrivateSelection : card.id == model.selection.primary
+        let selected = protected ? isPrivateSelection : model.selection.ids.contains(card.id)
+        let board = protected ? route.tabID : model.query.board
+        CardFace(card: card, side: side, selected: selected, starred: card.isFavorite(in: board), onBoard: board != nil,
                  hovered: hovered, showSource: options.showSource, showTime: options.showTime,
-                 fetchLinks: options.fetchLinks, load: { try await model.library.content(card.id) },
-                 onStar: { model.favorite([card]) }, boards: model.header,
-                 onTrash: { model.remove([card.id]) }, onRename: { model.beginRename(card) },
-                 renameText: Binding(get: { model.renameID == card.id ? model.draft : nil },
-                                     set: { if model.renameID == card.id { model.draft = $0 } }),
+                 fetchLinks: !protected && options.fetchLinks, load: {
+                     if !protected { return try await model.library.content(card.id) }
+                     guard let entry = route.entries.first(where: { $0.id == card.id }) else { throw VaultError.locked }
+                     return entry.content
+                 },
+                 onStar: { if protected { route.favorite(card.id) } else { model.favorite([card]) } }, boards: model.header,
+                 onTrash: { if protected { route.requestDelete(card.id) } else { model.remove([card.id]) } },
+                 onRename: { if protected { route.beginEditor(.title(card.id)) } else { model.beginRename(card) } },
+                 renameText: Binding(get: { !protected && model.renameID == card.id ? model.draft : nil },
+                                     set: { if !protected && model.renameID == card.id { model.draft = $0 } }),
                  finishRename: { commit in
-                     if model.renameID == card.id { model.finishRename(commit) }
-                 }, example: model.lesson == .examples)
+                     if !protected && model.renameID == card.id { model.finishRename(commit) }
+                 }, example: model.lesson == .examples, protected: protected)
             .anchorPreference(key: TourTargets.self, value: .bounds) {
                 guard model.lesson != nil, model.lesson != .examples else { return [:] }
                 if primary { return [.card: $0] }
                 if model.cards.count == 2, model.cards.last?.id == card.id { return [.second: $0] }
                 return [:]
             }
-            .background { CardInput(model: model, card: card, singleClick: options.singleClick) }
+            .background { CardInput(model: model, card: card, singleClick: options.singleClick, protected: protected) }
             .onGeometryChange(for: CGRect?.self) { geometry in
                 primary ? geometry.frame(in: .named("shelf")) : nil
             } action: { rect in
-                guard let rect, model.selection.primary == card.id else { return }
-                model.primaryPosition = (card.id, CGPoint(x: rect.midX, y: rect.midY))
+                guard let rect, (protected ? route.selected : model.selection.primary) == card.id else { return }
+                let position = (card.id, CGPoint(x: rect.midX, y: rect.midY))
+                if protected { route.anchor = position } else { model.primaryPosition = position }
                 model.primaryChanged?()
             }
             .overlay {
-                if model.flash == card.id {
+                if !protected && model.flash == card.id {
                     RoundedRectangle(cornerRadius: 21).stroke(.tint, lineWidth: 3)
                         .padding(-4).allowsHitTesting(false)
                 }
@@ -435,7 +474,10 @@ private struct ShelfCard: View {
             .onHover { hovered = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(verbatim: card.title ?? card.kind.label))
-            .accessibilityAddTraits(model.selection.ids.contains(card.id) ? [.isSelected] : [])
-            .accessibilityAction { model.focus(card); model.perform?(.copy(plain: false)) }
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
+            .accessibilityAction {
+                if protected { route.select(card.id); route.copy(card.id) }
+                else { model.focus(card); model.perform?(.copy(plain: false)) }
+            }
     }
 }

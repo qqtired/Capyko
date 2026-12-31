@@ -6,6 +6,7 @@ struct CardInput: NSViewRepresentable {
     let model: ShelfModel
     let card: Card
     let singleClick: Bool
+    var protected = false
 
     func makeNSView(context: Context) -> Surface { Surface(self) }
     func updateNSView(_ view: Surface, context: Context) {
@@ -32,6 +33,7 @@ struct CardInput: NSViewRepresentable {
             dragging = false
             pressed = false
             down = event
+            if input.protected { input.model.protection.select(input.card.id) }
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -39,6 +41,12 @@ struct CardInput: NSViewRepresentable {
             guard let first = down, !dragging, !pressed else { return }
             down = nil
             guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+            if input.protected {
+                if first.clickCount == (input.singleClick ? 1 : 2) {
+                    input.model.protection.copy(input.card.id)
+                }
+                return
+            }
             input.model.click(input.card, modifiers: first.modifierFlags, count: first.clickCount,
                               singleClick: input.singleClick)
         }
@@ -46,12 +54,21 @@ struct CardInput: NSViewRepresentable {
         override func pressureChange(with event: NSEvent) {
             guard event.stage == 2, !pressed, !dragging, down != nil else { return }
             pressed = true
+            if input.protected { input.model.protection.togglePreview(); return }
             input.model.focus(input.card)
             input.model.perform?(input.model.lesson == nil && [.text, .code, .link].contains(input.card.kind) ? .edit : .preview)
         }
 
         override func rightMouseDown(with event: NSEvent) {
             down = nil
+            if input.protected {
+                let route = input.model.protection
+                route.select(input.card.id)
+                if let menu = route.menu(for: input.card.id) {
+                    NSMenu.popUpContextMenu(menu, with: event, for: self)
+                }
+                return
+            }
             input.model.focus(input.card)
             NSMenu.popUpContextMenu(input.model.menu(for: input.card), with: event, for: self)
         }
@@ -61,6 +78,7 @@ struct CardInput: NSViewRepresentable {
             let dx = event.locationInWindow.x - down.locationInWindow.x
             let dy = event.locationInWindow.y - down.locationInWindow.y
             guard hypot(dx, dy) >= 4 else { return }
+            if input.protected { self.down = nil; return }
             dragging = true
             let model = input.model
             model.focus(input.card)

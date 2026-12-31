@@ -8,6 +8,7 @@ struct CardMedia: View {
     let inset: CGFloat
     let footer: CGFloat
     let load: () async throws -> ClipContent
+    var protected = false
 
     @State private var artwork: CardArtwork?
     private var fontSize: CGFloat { min(21, max(11, 12 + (side - 164) / 16)) }
@@ -43,7 +44,7 @@ struct CardMedia: View {
         .padding(.bottom, footer)
         .task(id: key) {
             guard card.kind != .link || key.fetchLinks else { artwork = nil; return }
-            let result = await CardArtwork.resolve(key, load: load)
+            let result = await CardArtwork.resolve(key, protected: protected, load: load)
             if !Task.isCancelled { artwork = result }
         }
     }

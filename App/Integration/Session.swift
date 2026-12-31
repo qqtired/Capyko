@@ -229,7 +229,10 @@ final class Session: NSObject, ObservableObject {
         for window in [panel, settings, preview, tool, welcome].compactMap({ $0 }) {
             window.apply(options)
         }
-        if model.protection.active { panel.sharingType = .none }
+        if model.protection.active {
+            panel.sharingType = .none
+            preview?.sharingType = .none
+        }
         if retranslate {
             panel.contentView?.needsDisplay = true
             settings?.title = tr("Настройки", "Settings")

@@ -11,6 +11,15 @@ struct VaultEntry: Identifiable, Codable, Equatable, Sendable {
     var date = Date()
     var source: ClipSource? = nil
     var starred: Bool? = nil
+
+    // Display metadata lives only in the open shelf. No library insertion,
+    // fingerprinting, image decoding or lookups during a selection change.
+    func displayCard(on board: UUID) -> Card {
+        Card(id: id, kind: content.kind, excerpt: StoredClip.excerpt(for: content),
+             title: title, source: source, date: date, boards: [board],
+             starredIn: starred == true ? [board] : [], fileCount: content.paths.count,
+             boardOnly: true, isTemplate: content.isTemplate)
+    }
 }
 
 struct VaultBoard: Identifiable, Codable, Equatable, Sendable {
@@ -356,6 +365,16 @@ final class VaultStore: ObservableObject {
                 throw LibraryError.missingClip
             }
             boards[index].entries.remove(at: entry)
+        }
+    }
+
+    func updateEntry(_ id: UUID, on board: UUID, change: (inout VaultEntry) -> Void) throws {
+        try edit { boards in
+            guard let index = boards.firstIndex(where: { $0.id == board }),
+                  let entry = boards[index].entries.firstIndex(where: { $0.id == id }) else {
+                throw LibraryError.missingClip
+            }
+            change(&boards[index].entries[entry])
         }
     }
 

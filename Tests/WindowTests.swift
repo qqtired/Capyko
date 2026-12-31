@@ -1240,6 +1240,16 @@ extension WindowTests {
         XCTAssertTrue(app.model.protection.opened)
         XCTAssertEqual(app.model.protection.entries.count, 2)
         try save(view, name: "unlocked-board")
+        let space = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: app.panel.windowNumber, context: nil, characters: " ",
+            charactersIgnoringModifiers: " ", isARepeat: false, keyCode: UInt16(kVK_Space)))
+        XCTAssertTrue(app.handle(space))
+        let floating = try XCTUnwrap(app.preview)
+        let detail = try XCTUnwrap(floating.contentView)
+        try await settle(detail)
+        try save(detail, name: "car-preview")
+        XCTAssertTrue(app.handle(space))
+        XCTAssertNil(app.preview)
         app.options.shelfTint = "#3673EF"
         try await settle(view)
         try save(view, name: "tint-blue")
@@ -1251,9 +1261,142 @@ extension WindowTests {
         app.panel.setFrame(NSRect(x: 0, y: 0, width: 288, height: 740), display: false)
         try await settle(view)
         try save(view, name: "private-side")
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        app.panel.setFrame(NSRect(x: screen.maxX - 298, y: screen.minY + 10, width: 288, height: 740), display: false)
+        try await settle(view)
+        XCTAssertTrue(app.handle(space))
+        let sidePreview = try XCTUnwrap(app.preview)
+        XCTAssertLessThanOrEqual(sidePreview.frame.maxX, app.panel.frame.minX)
+        app.model.protection.select(try XCTUnwrap(app.model.protection.cards.last?.id))
+        try await settle(view)
+        XCTAssertEqual(app.previewID, app.model.protection.cards.last?.id)
+        XCTAssertLessThanOrEqual(sidePreview.frame.maxX, app.panel.frame.minX)
         app.model.header.switchBoard(nil)
+        XCTAssertNil(app.preview)
         try await settle(view)
         XCTAssertFalse(store.isUnlocked)
         try save(view, name: "return-history")
+    }
+}
+
+extension WindowTests {
+    func testProtectedPreviewUsesCardStripAndTracksClicksAndArrows() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let key = SymmetricKey(size: .bits256)
+        var requests = 0
+        let store = VaultStore(directory: directory, authenticate: { requests += 1 }, loadKey: { _ in key })
+        try await store.unlock()
+        let content = (0..<12).map { ClipContent(kind: .text, text: "Тестовая поездка №\($0 + 1)") }
+        let car = try store.createBoard(name: "Car", contents: content)
+        store.lock()
+        let clipboard = NSPasteboard.withUniqueName()
+        let app = try Session(demo: true, testingBoard: clipboard, testingVault: store)
+        let active = Session.active, old = AppLanguage.current
+        defer { app.stop(); clipboard.releaseGlobally(); AppLanguage.current = old; Session.active = active }
+        app.start(offline: true)
+        app.options.wasWelcomed = true
+        app.options.shelfPinned = true
+        app.options.language = .ru
+        app.options.appearance = .dark
+        Session.active = app
+        let model = app.model, route = model.protection, shelf = app.panel
+        route.focus = .init(state: { _ in .ready }, activate: { _ in })
+        let root = try XCTUnwrap(shelf.contentView)
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        shelf.setFrame(.init(x: screen.midX - 600, y: screen.minY + 10, width: 1200, height: 300), display: false)
+        model.open()
+        model.header.switchBoard(car)
+        try await settle(root)
+        XCTAssertTrue(route.opened)
+        XCTAssertEqual(route.cards.count, 12)
+        XCTAssertTrue(model.cards.isEmpty)
+        let ids = route.cards.map(\.id)
+        func press(_ code: Int, flags: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: shelf.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code)))
+            XCTAssertTrue(app.handle(event))
+        }
+        func tap(_ id: UUID, count: Int) throws {
+            let target = try XCTUnwrap(surfaces(root).first(where: { $0.input.card.id == id }))
+            XCTAssertTrue(target.input.protected)
+            let frame = target.convert(target.bounds, to: root)
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            let hit = try XCTUnwrap(root.hitTest(point))
+            XCTAssertTrue(hit === target)
+            for type: NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: root.convert(point, to: nil),
+                    modifierFlags: [], timestamp: 0, windowNumber: shelf.windowNumber, context: nil,
+                    eventNumber: 1, clickCount: count, pressure: 0))
+                if type == .leftMouseDown {
+                    hit.mouseDown(with: event)
+                    XCTAssertEqual(route.selected, id, "Selection must change on mouse down before a second click")
+                } else { hit.mouseUp(with: event) }
+            }
+        }
+        try tap(ids[1], count: 1)
+        XCTAssertNil(clipboard.string(forType: .string))
+        try press(kVK_Space)
+        let window = try XCTUnwrap(app.preview)
+        XCTAssertTrue(shelf.childWindows?.contains(window) == true)
+        XCTAssertFalse(window.canBecomeKey)
+        XCTAssertFalse(window.isRestorable)
+        XCTAssertEqual(window.sharingType, .none)
+        try await settle(root)
+        func assertAligned(_ id: UUID) throws {
+            let target = try XCTUnwrap(surfaces(root).first { $0.input.card.id == id })
+            let midX = shelf.convertToScreen(target.convert(target.bounds, to: nil)).midX
+            let expected = min(max(screen.minX + 10 + window.frame.width / 2, midX),
+                               screen.maxX - 10 - window.frame.width / 2)
+            XCTAssertTrue(app.preview === window)
+            XCTAssertEqual(app.previewID, id)
+            XCTAssertEqual(route.anchor?.id, id)
+            XCTAssertGreaterThanOrEqual(window.frame.minY, shelf.frame.maxY)
+            XCTAssertEqual(window.frame.midX, expected, accuracy: 1)
+        }
+        try assertAligned(ids[1])
+        try tap(ids[3], count: 1)
+        XCTAssertEqual(app.previewID, ids[3])
+        try await settle(root)
+        try assertAligned(ids[3])
+        try press(kVK_LeftArrow)
+        XCTAssertEqual(app.previewID, ids[2])
+        try await settle(root)
+        try assertAligned(ids[2])
+        try save(root, name: "protected-click")
+        let detail = try XCTUnwrap(window.contentView)
+        try await settle(detail)
+        try save(detail, name: "protected-preview")
+        for _ in 0..<7 { try press(kVK_RightArrow) }
+        try await settle(root)
+        try assertAligned(ids[9])
+        try press(kVK_Space)
+        XCTAssertNil(app.preview)
+        XCTAssertNil(window.contentView)
+        XCTAssertTrue(route.opened)
+        try tap(ids[9], count: 2)
+        XCTAssertEqual(clipboard.string(forType: .string), content[9].text)
+        XCTAssertNil(ClipTransfer.plainText(from: clipboard))
+        try press(kVK_Space)
+        try press(kVK_Escape)
+        XCTAssertNil(app.preview)
+        XCTAssertTrue(route.opened)
+        try press(kVK_Space)
+        let oldPanel = try XCTUnwrap(app.preview)
+        model.header.switchBoard(nil)
+        XCTAssertNil(oldPanel.contentView)
+        XCTAssertNil(app.preview)
+        XCTAssertTrue(route.cards.isEmpty)
+        XCTAssertTrue(model.cards.isEmpty)
+        model.header.switchBoard(car)
+        try await settle(root)
+        XCTAssertEqual(requests, 2)
+        try press(kVK_Space)
+        route.lock(car)
+        XCTAssertNil(app.preview)
+        XCTAssertNil(app.previewID)
+        XCTAssertNil(route.anchor)
+        XCTAssertTrue(route.cards.isEmpty)
+        XCTAssertTrue(route.entries.isEmpty)
     }
 }

@@ -105,7 +105,9 @@ struct StoredClip {
         return Data(hash.finalize())
     }
 
-    var excerpt: String {
+    var excerpt: String { Self.excerpt(for: content) }
+
+    static func excerpt(for content: ClipContent) -> String {
         if content.kind == .files {
             return String(content.paths.prefix(32).map { ($0 as NSString).lastPathComponent }
                 .joined(separator: "\n").prefix(2400))

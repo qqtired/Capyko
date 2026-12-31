@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// The shelf remains the keyboard owner when the user clicks a private preview.
+private final class ProtectedPreviewPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
 extension Session {
     func closePreview() {
         previewTask?.cancel()
@@ -8,7 +14,8 @@ extension Session {
         if let preview {
             panel.removeChildWindow(preview)
             preview.orderOut(nil)
-            if model.isPresented && tool == nil { panel.makeKey() }
+            if preview is ProtectedPreviewPanel { preview.contentView = nil }
+            else if model.isPresented && tool == nil { panel.makeKey() }
         }
         preview = nil
         if model.lesson == .browse { model.lesson = .search }
@@ -16,12 +23,32 @@ extension Session {
 
     func refreshPreview() {
         guard previewPendingOrVisible else { return }
-        guard let card = model.primary else { closePreview(); return }
+        if model.protection.active {
+            guard preview is ProtectedPreviewPanel, let id = model.protection.selected else {
+                closePreview()
+                return
+            }
+            if id != previewID { showProtectedPreview() } else { positionPreview() }
+            return
+        }
+        guard !(preview is ProtectedPreviewPanel), let card = model.primary else { closePreview(); return }
         if previewID != card.id { showPreview(card) }
         else { positionPreview() }
     }
 
+    func showProtectedPreview() {
+        let route = model.protection
+        guard model.isPresented, !model.masked, route.opened, let id = route.selected,
+              let card = route.cards.first(where: { $0.id == id }),
+              let entry = route.entries.first(where: { $0.id == id }) else { closePreview(); return }
+        previewTask?.cancel()
+        previewTask = nil
+        previewID = id
+        presentPreview(card, content: entry.content, protected: true)
+    }
+
     func showPreview(_ card: Card) {
+        guard !model.protection.active else { return }
         previewTask?.cancel()
         previewID = card.id
         previewTask = Task { [weak self] in
@@ -29,45 +56,65 @@ extension Session {
             do {
                 let content = try await library.content(card.id)
                 try Task.checkCancellation()
-                guard model.isPresented, previewID == card.id, model.primary?.id == card.id else { return }
-                let preview = self.preview ?? NSPanel(contentRect: .zero, styleMask: [.titled,.fullSizeContentView],
-                                                      backing: .buffered, defer: false)
-                preview.isReleasedWhenClosed = false
-                preview.titleVisibility = .hidden
-                preview.titlebarAppearsTransparent = true
-                preview.hidesOnDeactivate = false
-                preview.apply(options)
-                preview.level = .floating
-                preview.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-                let view = ClipPreview(card: card, content: content,
-                                       onEdit: { [weak self] in self?.edit(card) },
-                                       onCopy: { [weak self] in self?.action(.copy(plain: false)) },
-                                       onClose: { [weak self] in
-                                           self?.model.playback.takeControl()
-                                           self?.closePreview()
-                                       },
-                                       learning: model.lesson != nil)
-                let host = NSHostingView(rootView: view.ignoresSafeArea().environment(\.locale, options.language.locale))
-                host.sizingOptions = []
-                preview.contentView = host
-                if self.preview == nil {
-                    self.preview = preview
-                    panel.addChildWindow(preview, ordered: .above)
-                }
-                positionPreview()
-                if panel.isVisible { preview.orderFront(nil) }
-                if model.lesson == .space { model.lesson = .browse }
+                guard model.isPresented, !model.protection.active,
+                      previewID == card.id, model.primary?.id == card.id else { return }
+                presentPreview(card, content: content, protected: false)
             } catch {
                 if !Task.isCancelled { closePreview(); model.report(error) }
             }
         }
     }
 
+    private func presentPreview(_ card: Card, content: ClipContent, protected: Bool) {
+        let id = card.id
+        let child: NSPanel
+        if let preview { child = preview }
+        else {
+            let style: NSWindow.StyleMask = [.titled, .fullSizeContentView]
+            child = protected
+                ? ProtectedPreviewPanel(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
+                : NSPanel(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
+            child.isReleasedWhenClosed = false
+            child.isRestorable = false
+            child.titleVisibility = .hidden
+            child.titlebarAppearsTransparent = true
+            child.hidesOnDeactivate = false
+            child.level = .floating
+            child.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        }
+        child.apply(options)
+        if protected { child.sharingType = .none }
+        let view = ClipPreview(card: card, content: content, onEdit: { [weak self] in
+            if !protected { self?.edit(card) }
+        }, onCopy: { [weak self] in
+            guard let self, self.previewID == id else { return }
+            if protected { self.model.protection.copy(id) }
+            else { self.action(.copy(plain: false)) }
+        }, onClose: { [weak self] in
+            self?.model.playback.takeControl()
+            self?.closePreview()
+        }, learning: model.lesson != nil, protected: protected)
+        let host = NSHostingView(rootView: view.ignoresSafeArea().environment(\.locale, options.language.locale))
+        host.sizingOptions = []
+        child.contentView = host
+        if preview == nil {
+            preview = child
+            panel.addChildWindow(child, ordered: .above)
+        }
+        positionPreview()
+        if panel.isVisible { child.orderFront(nil) }
+        if model.lesson == .space { model.lesson = .browse }
+    }
+
     private func positionPreview() {
         guard let preview, let screen = panel.screen else { return }
         let available = screen.visibleFrame
-        let big = model.primary?.kind == .image
-        let anchor = model.primaryPosition.flatMap { $0.id == previewID ? $0.center : nil }
+        let protected = preview is ProtectedPreviewPanel
+        let card = protected ? model.protection.cards.first { $0.id == previewID } : model.primary
+        let big = card?.kind == .image
+        let location = protected ? model.protection.anchor : model.primaryPosition
+        let anchor = location.flatMap { $0.id == previewID ? $0.center : nil }
+        if protected && anchor == nil && !preview.frame.isEmpty { return }
         let frame = Self.previewFrame(panel: panel.frame, position: options.shelfPosition, visible: available,
                                       anchor: anchor, big: big)
         guard preview.frame != frame else { return }

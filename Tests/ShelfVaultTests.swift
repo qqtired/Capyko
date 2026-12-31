@@ -305,6 +305,8 @@ extension ShelfVaultTests {
         XCTAssertEqual(user.requests, 3)
         XCTAssertEqual(reads, 3)
         XCTAssertEqual(route.deadlines[a], original)
+        route.togglePreview()
+        XCTAssertNotNil(app.preview)
         if realTime {
             try await Task.sleep(until: original.advanced(by: .seconds(-1)), clock: .continuous)
             XCTAssertTrue(route.opened)
@@ -312,6 +314,9 @@ extension ShelfVaultTests {
             XCTAssertEqual(user.requests, 3)
         }
         try await wait { route.deadlines.isEmpty }
+        XCTAssertNil(app.preview)
+        XCTAssertNil(app.previewID)
+        XCTAssertTrue(route.cards.isEmpty)
         XCTAssertFalse(vault.isUnlocked)
         XCTAssertTrue(route.entries.isEmpty)
         XCTAssertNil(route.selected)
@@ -509,5 +514,74 @@ extension ShelfVaultTests {
         XCTAssertNil(data.range(of: key.withUnsafeBytes { Data($0) }))
         let restored = try PropertyListDecoder().decode(VaultDeviceEnvelope.self, from: data)
         XCTAssertThrowsError(try restored.open(account: account, context: context))
+    }
+
+    func testProtectedCardActionsAreScopedAndPersistWithoutHistory() async throws {
+        let user = Identity()
+        let app = try testSession(user)
+        defer { app.stop() }
+        try await app.vault.unlock()
+        let a = try app.vault.createBoard(name: "Travel")
+        let b = try app.vault.createBoard(name: "Home")
+        let untouched = try app.vault.add(.init(kind: .text, text: "Other"), to: b)
+        app.vault.lock()
+        app.model.header.switchBoard(a)
+        let route = app.model.protection
+        try await wait { route.opened }
+        route.beginEditor(.text)
+        route.draft = "Test"
+        route.saveEditor()
+        let entry = try XCTUnwrap(route.selected)
+        route.favorite(entry)
+        route.beginEditor(.title(entry))
+        route.draft = "Title"
+        route.saveEditor()
+        XCTAssertEqual(route.cards.first?.title, "Title")
+        XCTAssertTrue(route.cards.first?.starredIn.contains(a) == true)
+        route.requestDelete(entry)
+        app.model.confirmation = nil
+        route.confirmDelete(entry)
+        XCTAssertEqual(route.cards.count, 1)
+        route.beginEditor(.text)
+        route.draft = "Do not retain this draft"
+        route.lock(a)
+        XCTAssertNil(route.editor)
+        XCTAssertEqual(route.draft, "")
+        XCTAssertTrue(route.cards.isEmpty)
+        app.model.header.switchBoard(a)
+        try await wait { route.opened }
+        XCTAssertEqual(route.cards.first?.title, "Title")
+        XCTAssertEqual(route.entries.first?.starred, true)
+        route.requestDelete(entry)
+        route.confirmDelete(entry)
+        XCTAssertTrue(route.cards.isEmpty)
+        XCTAssertNil(route.selected)
+        route.leave()
+        let saved = user.store()
+        try await saved.unlock()
+        XCTAssertTrue(saved.boards.first { $0.id == a }?.entries.isEmpty == true)
+        XCTAssertEqual(saved.boards.first { $0.id == b }?.entries.first?.id, untouched)
+        let count = try await app.library.stats().count
+        XCTAssertEqual(count, 0)
+    }
+
+    func testPrivateMediaSkipsLinkRequestsAndTheSharedImageCache() async throws {
+        let image = ImageRenderer(content: Color.orange.frame(width: 80, height: 40))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(image.cgImage))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let card = Card(kind: .image, excerpt: "")
+        let key = CardArtwork.Key(card: card, pixels: 64, fetchLinks: false)
+        let secure = await CardArtwork.resolve(key, protected: true) { ClipContent(kind: .image, png: png) }
+        XCTAssertNotNil(secure?.image)
+        let regular = await CardArtwork.resolve(key) { throw VaultError.locked }
+        XCTAssertNil(regular)
+        for kind in [ClipType.link, .files] {
+            let key = CardArtwork.Key(card: Card(kind: kind, excerpt: ""), pixels: 64, fetchLinks: true)
+            let art = await CardArtwork.resolve(key, protected: true) {
+                XCTFail("No private URLs or paths may be requested")
+                throw VaultError.locked
+            }
+            XCTAssertNil(art)
+        }
     }
 }

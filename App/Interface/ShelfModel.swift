@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 
-enum ShelfConfirmation { case removeExamples, quit }
+enum ShelfConfirmation: Equatable { case removeExamples, quit, deletePrivate(UUID) }
 
 enum ShelfAction {
     case removeExamples

@@ -18,6 +18,7 @@ struct CardFace: View {
     @Binding var renameText: String?
     let finishRename: (Bool) -> Void
     var example = false
+    var protected = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
@@ -79,7 +80,7 @@ struct CardFace: View {
             let resolution: CGFloat = side <= 196 ? 196 : side <= 288 ? 288 : 384
             let key = CardArtwork.Key(card: card, pixels: Int(ceil(resolution * scale)), fetchLinks: fetchLinks)
             CardMedia(card: card, key: key, side: side, inset: inset,
-                      footer: card.kind == .image ? 0 : badgeSpace, load: load)
+                      footer: card.kind == .image ? 0 : badgeSpace, load: load, protected: protected)
                 .id(card.revision)
         case .color:
             CardSwatch(value: card.excerpt, fontSize: max(11, fontSize - 1))

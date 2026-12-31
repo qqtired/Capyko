@@ -199,6 +199,12 @@ struct ShelfHeader: View {
         .accessibilityIdentifier("shelf.protected.\(tab.id.uuidString)")
         .accessibilityAddTraits(active ? .isSelected : [])
         .contextMenu {
+            if active && state.protection.opened {
+                Button { state.protection.beginEditor(.text) } label: {
+                    Label(tr("Новый текст…", "New Text…"), systemImage: "square.and.pencil")
+                }
+                Divider()
+            }
             if state.protection.deadlines[tab.id] != nil {
                 Button { state.protection.lock(tab.id) } label: {
                     Label(tr("Заблокировать сейчас", "Lock Now"), systemImage: "lock")

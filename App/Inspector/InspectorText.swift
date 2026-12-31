@@ -17,6 +17,7 @@ struct InspectorText: NSViewRepresentable {
     let content: ClipContent
     var editor: InspectorDocument?
     var saving = false
+    var protected = false
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -32,8 +33,8 @@ struct InspectorText: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.textContainerInset = NSSize(width: 15, height: 16)
         view.drawsBackground = false
-        view.isSelectable = true
         view.isEditable = editor != nil
+        view.isSelectable = !protected
         view.isRichText = editor == nil || content.kind == .text
         view.importsGraphics = false
         view.allowsUndo = editor != nil
@@ -46,7 +47,13 @@ struct InspectorText: NSViewRepresentable {
         view.usesAdaptiveColorMappingForDarkAppearance = true
         if #available(macOS 15.0, *), editor != nil, content.kind == .text { view.writingToolsBehavior = .complete }
         view.setAccessibilityLabel(content.kind.label)
-        let value = Self.value(content, highlightCode: editor == nil)
+        if protected {
+            view.isAutomaticDataDetectionEnabled = false
+            if #available(macOS 15.0, *) { view.writingToolsBehavior = .none }
+        }
+        var display = content
+        if protected { display.rtf = nil }
+        let value = Self.value(display, highlightCode: editor == nil)
         view.textStorage?.setAttributedString(value)
         if value.length == 0 { view.typingAttributes = Self.defaults(content.kind) }
         scroll.documentView = view
