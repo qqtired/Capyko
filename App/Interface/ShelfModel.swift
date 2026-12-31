@@ -12,6 +12,7 @@ enum ShelfAction {
 final class ShelfModel: ObservableObject {
     let library: ClipLibrary
     let header = HeaderState()
+    var protection: ShelfVault { header.protection }
     weak var recordingOptions: Options?
     @Published private(set) var cards: [Card] = []
     @Published var selection = CardSelection()
@@ -107,6 +108,7 @@ final class ShelfModel: ObservableObject {
     }
 
     func close(keepFrame: Bool = false) {
+        protection.leave()
         isPresented = false
         confirmation = nil
         finishRename(true)
@@ -238,8 +240,9 @@ final class ShelfModel: ObservableObject {
     }
 
     func switchTab(_ index: Int) {
-        guard index >= 0, index <= header.boards.count else { return }
-        header.switchBoard(index == 0 ? nil : header.boards[index - 1].id)
+        let tabs = header.displayBoards
+        guard index >= 0, index <= tabs.count else { return }
+        header.switchBoard(index == 0 ? nil : tabs[index - 1].id)
     }
 
     func selectAll() {
@@ -266,8 +269,9 @@ final class ShelfModel: ObservableObject {
     }
 
     func nextTab() {
-        let index = query.board.flatMap { id in header.boards.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
-        switchTab((index + 1) % (header.boards.count + 1))
+        let tabs = header.displayBoards
+        let index = header.selectedTab.flatMap { id in tabs.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+        switchTab((index + 1) % (tabs.count + 1))
     }
 
     func showInHistory() {

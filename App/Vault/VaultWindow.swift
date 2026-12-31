@@ -1,20 +1,50 @@
 import SwiftUI
 
-/// The locked window never hosts board views. Authentication may temporarily
-/// take key status, so do not mount the unlocked UI until focus has returned.
 @MainActor
 final class VaultWindow: NSWindow, NSWindowDelegate {
-    enum Move {
-        case card((UUID) async throws -> Void)
-        case board(String, () async throws -> Void)
+    typealias Move = (UUID) async throws -> Void
+    enum Phase { case locked, authenticating, awaitingFocus, open }
+    private(set) var phase: Phase = .locked
+
+    // A system authentication panel can resign the key window and deactivate
+    // the app. A visible document in a different app or window is a real switch.
+    struct Focus {
+        enum State { case ready, returning, elsewhere }
+        let state: @MainActor (NSWindow) -> State
+        let activate: @MainActor (NSWindow) -> Void
+
+        static let live = Focus(state: { window in
+            guard window.isVisible, !NSApp.isHidden else { return .elsewhere }
+            if NSApp.isActive, window.isKeyWindow { return .ready }
+            if let key = NSApp.keyWindow, key !== window, key.isVisible, !(key is NSPanel) {
+                return .elsewhere
+            }
+            if let front = NSWorkspace.shared.frontmostApplication,
+               front.processIdentifier != getpid(), front.activationPolicy == .regular {
+                return .elsewhere
+            }
+            return .returning
+        }, activate: { window in
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        })
     }
+
     private let store: VaultStore
     private let copyClip: (ClipContent) -> Bool
-    private var pendingMove: Move?
+    private let focus: Focus
+    private struct Request {
+        var move: Move?
+        var board: UUID?
+        var addText = false
+    }
+    private var request = Request()
     private var authentication: Task<Void, Never>?
+    private var expiry: Task<Void, Never>?
 
-    init(store: VaultStore, copy: @escaping (ClipContent) -> Bool) {
+    init(store: VaultStore, focus: Focus = .live, copy: @escaping (ClipContent) -> Bool) {
         self.store = store
+        self.focus = focus
         copyClip = copy
         let size = CGSize(width: 780, height: 500)
         super.init(contentRect: CGRect(origin: .zero, size: size),
@@ -26,7 +56,7 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         sharingType = .none
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         contentMinSize = CGSize(width: 680, height: 400)
-        showLocked()
+        showGate()
         center()
 
         let workspace = NSWorkspace.shared.notificationCenter
@@ -34,112 +64,182 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
                      NSWorkspace.sessionDidResignActiveNotification] {
             workspace.addObserver(self, selector: #selector(forceLock), name: name, object: nil)
         }
+        workspace.addObserver(self, selector: #selector(applicationChanged),
+                              name: NSWorkspace.didActivateApplicationNotification, object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(forceLock),
             name: Notification.Name("com.apple.screenIsLocked"), object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(deactivate),
-            name: NSApplication.willResignActiveNotification, object: nil)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(deactivate),
+                           name: NSApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(activate),
+                           name: NSApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(forceLock),
+                           name: NSApplication.didHideNotification, object: nil)
     }
 
-    func showForMove(_ move: @escaping (UUID) async throws -> Void) {
-        show(request: .card(move))
-    }
+    func showForMove(_ move: @escaping Move) { show(Request(move: move)) }
+    func show(board: UUID, addText: Bool = false) { show(Request(board: board, addText: addText)) }
+    func show() { show(Request()) }
 
-    func showForBoard(name: String, move: @escaping () async throws -> Void) {
-        show(request: .board(name, move))
-    }
-
-    func show() { show(request: nil) }
-
-    private func show(request: Move?) {
-        pendingMove = request
-        NSApp.activate()
-        makeKeyAndOrderFront(nil)
-        if store.isUnlocked && authentication == nil {
-            if pendingMove != nil { presentBoards() }
+    private func show(_ next: Request) {
+        request = next
+        let waiting = phase == .awaitingFocus
+        focus.activate(self)
+        guard phase != .authenticating, !(waiting && phase == .open) else { return }
+        if store.isUnlocked {
+            if phase == .open, next.board == nil, next.move == nil { return }
+            awaitFocus()
         } else {
             unlock()
         }
     }
 
     func lock() {
+        request = Request()
+        reset()
+    }
+
+    private func reset(error: String? = nil) {
         authentication?.cancel()
         authentication = nil
-        pendingMove = nil
+        expiry?.cancel()
+        expiry = nil
+        phase = .locked
         contentView?.isHidden = true
         store.lock()
-        showLocked()
+        showGate(error: error)
     }
 
-    @objc private func forceLock(_ notification: Notification) { lock() }
+    @objc private func forceLock(_ notification: Notification) {
+        if phase == .locked { request = Request() } else { lock() }
+    }
 
     @objc private func deactivate(_ notification: Notification) {
-        if store.isUnlocked { lock() }
+        if phase == .open { lock() }
     }
 
+    @objc private func activate(_ notification: Notification) {
+        if phase == .awaitingFocus, focus.state(self) == .returning { focus.activate(self) }
+        presentIfFocused()
+    }
+
+    @objc private func applicationChanged(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.processIdentifier != getpid(), app.activationPolicy == .regular,
+              focus.state(self) == .elsewhere else { return }
+        switchedAway()
+    }
+
+    func switchedAway() {
+        guard phase == .awaitingFocus || phase == .authenticating else { return }
+        reset(error: tr("Окно потеряло фокус. Войдите снова.", "You switched away. Unlock again."))
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { presentIfFocused() }
     func windowDidResignKey(_ notification: Notification) { deactivate(notification) }
-    func windowWillClose(_ notification: Notification) { lock() }
+    func windowWillClose(_ notification: Notification) {
+        // A locked management window can coexist with a new session on the shelf.
+        forceLock(notification)
+    }
 
     private func unlock() {
-        guard authentication == nil else { return }
-        showLocked(busy: true)
+        guard phase == .locked else { return }
+        phase = .authenticating
+        showGate()
         authentication = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
                 try await store.unlock()
                 guard !Task.isCancelled else { return }
-                // LocalAuthentication can complete before AppKit reactivates us.
-                for _ in 0..<12 where !isKeyWindow || !NSApp.isActive {
-                    try await Task.sleep(for: .milliseconds(25))
-                }
                 authentication = nil
-                guard isVisible, isKeyWindow, NSApp.isActive, store.isUnlocked else { lock(); return }
-                presentBoards()
+                // A frontmost-app snapshot can still point at the previous
+                // application while AppKit processes the authentication reply.
+                // Only an actual switch notification cancels this handoff.
+                awaitFocus()
+                if phase == .awaitingFocus, focus.state(self) == .returning { resume() }
             } catch {
                 guard !Task.isCancelled else { return }
                 authentication = nil
-                store.lock()
-                if error is CancellationError { pendingMove = nil }
-                showLocked(error: error is CancellationError ? nil : error.localizedDescription)
+                let message = error is CancellationError
+                    ? tr("Вход отменён. Можно повторить попытку.", "Unlock canceled. You can try again.")
+                    : error.localizedDescription
+                reset(error: message)
+                if focus.state(self) == .returning { focus.activate(self) }
             }
         }
     }
 
-    private func presentBoards() {
-        let page = VaultPage(store: store, copy: copyClip, lock: { [weak self] in self?.lock() }, move: pendingMove)
-        pendingMove = nil
+    // Authentication and activation are independent. Wait for both AppKit
+    // notifications in either order. Never render private content on a timer.
+    private func awaitFocus() {
+        phase = .awaitingFocus
+        if focus.state(self) == .ready { presentIfFocused(); return }
+        showGate()
+        expiry?.cancel()
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard let self, phase == .awaitingFocus else { return }
+            reset(error: tr("Сеанс истёк. Войдите снова.", "Session expired. Unlock again."))
+        }
+    }
+
+    private func resume() {
+        guard phase == .awaitingFocus else { return }
+        focus.activate(self)
+        presentIfFocused()
+    }
+
+    private func presentIfFocused() {
+        guard phase == .awaitingFocus, focus.state(self) == .ready else { return }
+        guard store.isUnlocked else { reset(); return }
+        phase = .open
+        expiry?.cancel()
+        expiry = nil
+        let page = VaultPage(store: store, copy: copyClip, lock: { [weak self] in self?.lock() },
+                             move: request.move, board: request.board, addText: request.addText)
+        request = Request()
         host(page)
     }
 
-    private func showLocked(busy: Bool = false, error: String? = nil) {
+    private func showGate(error: String? = nil) {
         title = tr("Защищённые доски", "Protected Boards")
-        host(VaultGate(busy: busy, error: error, unlock: { [weak self] in self?.unlock() }))
+        host(VaultGate(phase: phase, error: error) { [weak self] in
+            guard let self else { return }
+            if phase == .awaitingFocus { resume() } else { unlock() }
+        })
     }
 
     private func host<V: View>(_ view: V) {
-        let host = NSHostingView(rootView: view.environment(\.locale, AppLanguage.current.locale))
+        let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         contentView = host
     }
 }
 
-private struct VaultGate: View {
-    let busy: Bool
+struct VaultGate: View {
+    let phase: VaultWindow.Phase
     let error: String?
-    let unlock: () -> Void
+    let proceed: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "lock.rectangle.stack.fill")
                 .font(.system(size: 42)).foregroundStyle(.tint)
             Text(tr("Защищённые доски", "Protected Boards")).font(.title2.bold())
-            Text(tr("Чтобы открыть доски, используйте Touch ID или пароль Mac.",
-                    "Use Touch ID or your Mac password to open your boards."))
-                .foregroundStyle(.secondary)
-            if let error { Text(verbatim: error).foregroundStyle(.red) }
-            if busy {
+            if phase == .authenticating {
                 ProgressView().controlSize(.small)
+                Text(tr("Подтвердите вход в окне macOS.", "Confirm in the macOS prompt."))
+            } else if phase == .awaitingFocus {
+                Button(tr("Продолжить", "Continue"), action: proceed)
+                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
             } else {
-                Button(tr("Разблокировать", "Unlock"), action: unlock)
+                if let error {
+                    Text(verbatim: error).foregroundStyle(.secondary)
+                } else {
+                    Text(tr("Используйте Touch ID или пароль Mac.", "Use Touch ID or your Mac password."))
+                        .foregroundStyle(.secondary)
+                }
+                Button(error == nil ? tr("Разблокировать", "Unlock") : tr("Повторить", "Try Again"), action: proceed)
                     .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
             }
         }

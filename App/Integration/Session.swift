@@ -85,6 +85,7 @@ final class Session: NSObject, ObservableObject {
         shortcuts = ShortcutCenter(defaults: defaults)
         transfer = ClipTransfer(board: demo ? (testingBoard ?? NSPasteboard.withUniqueName()) : .general)
         super.init()
+        if !demo || testingVault != nil { model.protection.attach(self) }
     }
 
     func start(offline: Bool = false) {
@@ -225,6 +226,7 @@ final class Session: NSObject, ObservableObject {
         for window in [panel, settings, preview, tool, welcome].compactMap({ $0 }) {
             window.apply(options)
         }
+        if model.protection.active { panel.sharingType = .none }
         if retranslate {
             panel.contentView?.needsDisplay = true
             settings?.title = tr("Настройки", "Settings")
@@ -365,6 +367,7 @@ final class Session: NSObject, ObservableObject {
         started = false
         running = false
         archiveTask?.cancel()
+        model.protection.leave()
         snippets.stop()
         snippetWindow?.close()
         protectedWindow?.lock()
@@ -397,14 +400,21 @@ final class Session: NSObject, ObservableObject {
         else if !model.isPresented { showShelf() }
     }
 
+    private var presentingAuthentication: Bool {
+        model.protection.busy || vault.isUnlocking ||
+            protectedWindow?.phase == .authenticating || protectedWindow?.phase == .awaitingFocus
+    }
+
     func resigned() {
         deactivation?.cancel()
+        guard !presentingAuthentication else { return }
+        model.protection.resign()
         guard model.isPresented || tour != nil else { return }
         // A field editor, menu or popover can temporarily take focus during a click.
         // A local mouse event or a new presentation cancels the pending dismissal.
         deactivation = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            guard let self, !NSApp.isActive, tool == nil, NSApp.modalWindow == nil,
+            guard let self, !presentingAuthentication, !NSApp.isActive, tool == nil, NSApp.modalWindow == nil,
                   appearanceLayout == nil, samplePurpose != .welcome, samplePurpose != .appearance else { return }
             if options.shelfPinned, model.isPresented || samplePurpose == .empty {
                 (tour ?? self).closePreview()
@@ -427,7 +437,7 @@ final class Session: NSObject, ObservableObject {
         pendingPaste?.cancel()
         opening = Task {
             await flushCapture()
-            if !demo, options.showExamplesWhileEmpty {
+            if !demo, options.showExamplesWhileEmpty, vault.tabs.isEmpty {
                 let empty = (try? await library.stats().count) == 0
                 guard !Task.isCancelled else { return }
                 if empty {
@@ -457,12 +467,14 @@ final class Session: NSObject, ObservableObject {
     }
 
     func outsideMouseDown(at point: CGPoint) {
+        guard !presentingAuthentication else { return }
         guard model.isPresented, tool == nil, appearanceLayout == nil, NSApp.modalWindow == nil else { return }
         if panel.frame.contains(point) || preview?.frame.contains(point) == true ||
             panel.childWindows?.contains(where: { $0.isVisible && $0.frame.contains(point) }) == true {
             deactivation?.cancel()
             return
         }
+        model.protection.resign()
         if options.shelfPinned { closePreview() }
         else { hideShelf(restore: false) }
     }
@@ -589,6 +601,7 @@ final class Session: NSObject, ObservableObject {
         if model.confirmation != nil {
             return model.key(event, preview: preview != nil, vertical: options.shelfPosition.isSide) { self.closePreview() }
         }
+        if model.protection.active { return model.protection.key(event) }
         if window === preview {
             if model.lesson != nil { model.playback.takeControl() }
             switch Int(event.keyCode) {

@@ -49,19 +49,23 @@ extension Session {
         options.shelfPinned && model.isPresented ? .floating : .normal
     }
 
-    private func privateBoards() -> VaultWindow {
+    func copyPrivate(_ value: ClipContent) -> Bool {
+        guard vault.isUnlocked else { return false }
+        pendingPaste?.cancel()
+        copyTask?.cancel()
+        do {
+            try transfer.writeProtected(value)
+            return true
+        } catch { return false }
+    }
+
+    func privateBoards() -> VaultWindow {
         if let protectedWindow {
             protectedWindow.level = toolsLevel
             return protectedWindow
         }
         let window = VaultWindow(store: vault) { [weak self] value in
-            guard let self, self.vault.isUnlocked else { return false }
-            self.pendingPaste?.cancel()
-            self.copyTask?.cancel()
-            do {
-                try self.transfer.writeProtected(value)
-                return true
-            } catch { return false }
+            self?.copyPrivate(value) ?? false
         }
         window.level = toolsLevel
         window.appearance = options.appearance.dark.flatMap { NSAppearance(named: $0 ? .darkAqua : .aqua) }
@@ -70,14 +74,19 @@ extension Session {
     }
 
     func showProtectedBoards() {
-        guard !demo else { return }
-        dismissForTool()
+        guard !demo, !model.protection.busy else { return }
+        if model.protection.opened {
+            model.protection.manage(add: false)
+            return
+        }
+        model.protection.leave()
+        closePreview()
         privateBoards().show()
     }
 
     private func protectCard(_ id: UUID) {
-        guard !demo else { return }
-        dismissForTool()
+        guard !demo, !model.protection.active else { return }
+        closePreview()
         privateBoards().showForMove { [weak self] board in
             guard let self else { throw CancellationError() }
             try await self.transferToVault(card: id, destination: board)
@@ -86,11 +95,7 @@ extension Session {
 
     private func protectBoard(_ id: UUID) {
         guard !demo, let board = model.header.boards.first(where: { $0.id == id }) else { return }
-        dismissForTool()
-        privateBoards().showForBoard(name: board.name) { [weak self] in
-            guard let self else { throw CancellationError() }
-            try await self.transferToVault(board: board)
-        }
+        model.protection.confirm(board)
     }
 
     func transferToVault(card: UUID? = nil, destination: UUID? = nil, board: Board? = nil) async throws {
@@ -113,7 +118,9 @@ extension Session {
         closePreview()
         let undoAddition: () throws -> Void
         if let board {
-            let id = try vault.createBoard(name: board.name, contents: batch.contents, metadata: batch.cards)
+            let index = model.header.displayBoards.firstIndex { $0.id == board.id }
+            let tab = VaultTab(board: board, position: index)
+            let id = try vault.createBoard(name: board.name, contents: batch.contents, metadata: batch.cards, tab: tab)
             undoAddition = { try self.vault.removeBoard(id) }
         } else if let destination, let value = batch.contents.first, let record = batch.cards.first {
             let id = try vault.add(value, to: destination, title: record.title, date: record.date)
@@ -134,6 +141,7 @@ extension Session {
         statusMenu?.removeAllItems()
         CardArtwork.forget(removed)
         model.redact(removed, board: board?.id)
+        if let board { model.header.boards.removeAll { $0.id == board.id } }
         contentChanged(checkPolicy: false)
         model.refreshLists()
         if model.isPresented { model.update() }

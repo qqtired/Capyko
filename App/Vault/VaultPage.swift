@@ -16,13 +16,21 @@ struct VaultPage: View {
     @State private var error: String?
     @State private var notice: String?
 
-    private var board: VaultBoard? {
-        store.boards.first { $0.id == selected } ?? store.boards.first
+    init(store: VaultStore, copy: @escaping (ClipContent) -> Bool, lock: @escaping () -> Void,
+         move: VaultWindow.Move?, board: UUID? = nil, addText: Bool = false) {
+        self.store = store
+        self.copy = copy
+        self.lock = lock
+        let missing = board.map { id in !store.boards.contains(where: { $0.id == id }) } ?? false
+        _move = State(initialValue: move)
+        _selected = State(initialValue: board ?? store.boards.first?.id)
+        _edit = State(initialValue: addText && board != nil && !missing ? .add : nil)
+        _error = State(initialValue: missing
+            ? tr("Доска недоступна. Выберите другую доску.", "Board unavailable. Choose another board.") : nil)
     }
 
-    private var movingBoard: Bool {
-        if case .board = move { return true }
-        return false
+    private var board: VaultBoard? {
+        store.boards.first { $0.id == selected }
     }
 
     var body: some View {
@@ -56,11 +64,11 @@ struct VaultPage: View {
                     }
                     .padding(.horizontal, 9)
                 }
-                .disabled(edit != nil || moving || movingBoard)
+                .disabled(edit != nil || moving)
                 Button { begin(.create) } label: {
                     Label(tr("Новая доска", "New Board"), systemImage: "plus")
                 }
-                .disabled(edit != nil || moving || movingBoard)
+                .disabled(edit != nil || moving)
                 .padding(.leading, 12)
                 Divider()
                 Button(action: lock) {
@@ -76,10 +84,12 @@ struct VaultPage: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let edit {
                     editor(edit)
-                } else if let move {
-                    confirmation(move)
+                } else if move != nil {
+                    confirmation
                 } else if let board {
                     cards(board)
+                } else if !store.boards.isEmpty {
+                    ContentUnavailableView(tr("Выберите доску", "Select a board"), systemImage: "lock.rectangle")
                 } else {
                     ContentUnavailableView {
                         Label(tr("Создайте первую доску", "Create your first board"), systemImage: "lock.rectangle.stack")
@@ -101,7 +111,7 @@ struct VaultPage: View {
             .padding(20)
         }
         .privacySensitive()
-        .onAppear { selected = board?.id }
+        .environment(\.locale, AppLanguage.current.locale)
         .onChange(of: store.isUnlocked) { if !store.isUnlocked { lock() } }
         .task(id: moving) { if moving { await performMove() } }
     }
@@ -147,8 +157,14 @@ struct VaultPage: View {
                 }
                 .id(board.id)
             }
-            Text(tr("При переходе в другое окно доски блокируются.",
-                    "Boards lock when you switch windows.")).font(.callout).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tr("При переходе в другое окно доски блокируются.",
+                        "Boards lock when you switch windows."))
+                Text(board.tab == nil
+                     ? tr("Название скрыто на панели до переименования.", "The name stays hidden on the shelf until you rename this board.")
+                     : tr("Название видно на панели даже после блокировки.", "The name stays visible on the shelf even when locked."))
+            }
+            .font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -164,7 +180,11 @@ struct VaultPage: View {
         case .create, .rename, .add:
             let label = mode == .add ? tr("Новый текст", "New Text") : tr("Название доски", "Board Name")
             Text(label).font(.title2.bold())
-            VaultEditor(text: $draft, label: label, singleLine: mode != .add)
+            if mode == .add, let board {
+                Label(board.name, systemImage: "lock.rectangle").lineLimit(1)
+            }
+            VaultEditor(text: $draft, label: mode == .add ? "\(label) · \(board?.name ?? "")" : label,
+                        singleLine: mode != .add)
                 .frame(minHeight: 36, maxHeight: mode == .add ? .infinity : 36)
                 .background(.background, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
@@ -172,6 +192,12 @@ struct VaultPage: View {
                 Text(tr("Текст сохранится только на этой доске. При блокировке черновик исчезнет.",
                         "Text is saved only to this board. Locking discards this draft."))
                     .foregroundStyle(.secondary)
+            } else {
+                Label(tr("Название будет видно на панели даже после блокировки. Выберите нейтральное имя.",
+                         "The board name will stay visible on the shelf when locked. Choose a non-sensitive name."),
+                      systemImage: "eye")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 cancel
@@ -220,22 +246,16 @@ struct VaultPage: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    @ViewBuilder private func confirmation(_ request: VaultWindow.Move) -> some View {
-        switch request {
-        case .card:
-            Text(tr("Перенести карточку?", "Move this card?")).font(.title2.bold())
-            if let board {
-                Text(tr("Выберите доску слева.", "Choose a board on the left."))
-                Label(board.name, systemImage: "lock.rectangle").font(.headline).lineLimit(2)
-            } else {
-                Button(tr("Создать доску", "Create Board")) { begin(.create) }
-            }
-        case .board(let name, _):
-            Text(tr("Перенести в новую защищённую доску?", "Move to a new protected board?")).font(.title2.bold())
-            Label(name, systemImage: "lock.rectangle").font(.headline).lineLimit(2)
+    @ViewBuilder private var confirmation: some View {
+        Text(tr("Перенести карточку?", "Move this card?")).font(.title2.bold())
+        if let board {
+            Text(tr("Выберите доску слева.", "Choose a board on the left."))
+            Label(board.name, systemImage: "lock.rectangle").font(.headline).lineLimit(2)
+        } else {
+            Button(tr("Создать доску", "Create Board")) { begin(.create) }
         }
-        Text(tr("После переноса карточки исчезнут из истории, избранного и всех обычных досок.",
-                "Moving removes the cards from history, favorites and all regular boards."))
+        Text(tr("После переноса карточка исчезнет из истории, избранного и всех обычных досок.",
+                "Moving removes this card from history, favorites and all regular boards."))
             .foregroundStyle(.secondary)
         if moving {
             ProgressView().controlSize(.small)
@@ -243,24 +263,16 @@ struct VaultPage: View {
             HStack {
                 Button(tr("Отмена", "Cancel")) { move = nil; error = nil }.keyboardShortcut(.cancelAction)
                 Button(tr("Перенести", "Move")) { error = nil; moving = true }
-                    .buttonStyle(.borderedProminent).disabled(!movingBoard && board == nil)
+                    .buttonStyle(.borderedProminent).disabled(board == nil)
             }
         }
     }
 
     private func performMove() async {
         defer { moving = false }
-        guard let move, store.isUnlocked, !Task.isCancelled else { return }
+        guard let move, let board, store.isUnlocked, !Task.isCancelled else { return }
         do {
-            switch move {
-            case .card(let action):
-                guard let board else { return }
-                try await action(board.id)
-            case .board(_, let action):
-                let previous = Set(store.boards.map(\.id))
-                try await action()
-                selected = store.boards.first { !previous.contains($0.id) }?.id
-            }
+            try await move(board.id)
             self.move = nil
             notice = tr("Перенос завершён", "Move complete")
         } catch { self.error = error.localizedDescription }

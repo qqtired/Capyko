@@ -11,6 +11,7 @@
 		04E9C648FAD7B0ECDDB5ED7A /* CardInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01368109014071797CC5914C /* CardInput.swift */; };
 		053572E56BBAD304A9534CCF /* AboutSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2D8FCABB1D68938EF8B236D /* AboutSettings.swift */; };
 		0781224F540031397C10CBE4 /* SQLite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 202AE5A954B1AAD6AA484012 /* SQLite.swift */; };
+		0824B257452940279930E3BF /* ShelfVaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AADB74398022D59CAA6440E6 /* ShelfVaultView.swift */; };
 		08EA042376A0FA93EA9CDCFD /* ShelfModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5617D439CC6BFF6F9FA58C5 /* ShelfModel.swift */; };
 		12183379EB73151A369311F6 /* ClipWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5EFEF5A1E574ED10A28C118 /* ClipWriter.swift */; };
 		12EA843322EC74CBE9C6F5D6 /* Selection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778E814CADE74CB8DC417072 /* Selection.swift */; };
@@ -86,6 +87,7 @@
 		A5A3405BD81D1D90121DCB54 /* InspectorColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4631BFFBA1A4042397D790F9 /* InspectorColor.swift */; };
 		A7C03F726647619D9D08AC8A /* ShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC232C9EAB3A379D8A0B0B9B /* ShelfView.swift */; };
 		A8440EB898CFD5F00136336E /* ClipTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF46602A8D9A33E074F48533 /* ClipTransfer.swift */; };
+		AA1A6419BA6BEA699B02E6EF /* ShelfVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 012622DF11C7BEFD3A626B19 /* ShelfVault.swift */; };
 		AB8671BE126508A1615D5765 /* BinaryRelease.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5963F523DA2DEBF273F3801 /* BinaryRelease.swift */; };
 		B12CBB3C9663086C7D6B9D73 /* LegacyArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B7FDCAA16BC73447D4B6A91 /* LegacyArchive.swift */; };
 		B1612C817E77C06AA61388C0 /* VaultAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A1739EC85C3ECD2734B8ED8 /* VaultAuth.swift */; };
@@ -93,6 +95,7 @@
 		B914652AC0A0CAE9FA1E7C33 /* ShelfKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A46C76D2233D29464F653D7 /* ShelfKeys.swift */; };
 		BB649E1FF88810903D7A8C79 /* InspectorWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 943C6E9809F912F1734B6C51 /* InspectorWindows.swift */; };
 		BC304AE102A96DD99C61900E /* QuickText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F49592275A05496B7955051 /* QuickText.swift */; };
+		BDD22DD1527F4644C1764806 /* ShelfVaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72E798E4148E66F500E22ABA /* ShelfVaultTests.swift */; };
 		BF3B8FAA1823F8E694A950ED /* QueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6831AEABE724655FC43EC364 /* QueueTests.swift */; };
 		C076FAA73B172AD2BDBA8E22 /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FADB6699AE8FF8697F5B04A /* Language.swift */; };
 		C0B86179500DC66CC1050D2D /* SearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EC135D690D6B3761F3A0838 /* SearchField.swift */; };
@@ -137,6 +140,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		012622DF11C7BEFD3A626B19 /* ShelfVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfVault.swift; sourceTree = "<group>"; };
 		01368109014071797CC5914C /* CardInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardInput.swift; sourceTree = "<group>"; };
 		03AFF0FAB11F18E01CB21FD5 /* HeaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeaderTests.swift; sourceTree = "<group>"; };
 		03E143B385103582E60E8325 /* Main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Main.swift; sourceTree = "<group>"; };
@@ -188,6 +192,7 @@
 		6B7FDCAA16BC73447D4B6A91 /* LegacyArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyArchive.swift; sourceTree = "<group>"; };
 		7033AE814A5ED6E9D66F99DE /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		723D088C32406A637CF8CB27 /* CapykoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CapykoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		72E798E4148E66F500E22ABA /* ShelfVaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfVaultTests.swift; sourceTree = "<group>"; };
 		73CB44A8140E225CBAC77994 /* ShelfHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfHeader.swift; sourceTree = "<group>"; };
 		778E814CADE74CB8DC417072 /* Selection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Selection.swift; sourceTree = "<group>"; };
 		7A14D6D672B17824D1C12B92 /* TransferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferTests.swift; sourceTree = "<group>"; };
@@ -216,6 +221,7 @@
 		A7F94BC6666A9683F223B851 /* LibraryProtection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryProtection.swift; sourceTree = "<group>"; };
 		A88474C07F9BE9E041732923 /* ShortcutSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutSettings.swift; sourceTree = "<group>"; };
 		AA10B2CB9CBA1B119B2A615E /* LibraryQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryQuery.swift; sourceTree = "<group>"; };
+		AADB74398022D59CAA6440E6 /* ShelfVaultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfVaultView.swift; sourceTree = "<group>"; };
 		AB252A26ECD08C2D273BDD36 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		ABF7188D3BF6E41E2BEF4495 /* SnippetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnippetController.swift; sourceTree = "<group>"; };
 		AC22343C85E6ECE68DE3892E /* Snippet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snippet.swift; sourceTree = "<group>"; };
@@ -445,6 +451,7 @@
 				B542BFECB8050EA06256370E /* ProtectedTransferTests.swift */,
 				6831AEABE724655FC43EC364 /* QueueTests.swift */,
 				62B0B9BB0835CEC448801D13 /* SelectionTests.swift */,
+				72E798E4148E66F500E22ABA /* ShelfVaultTests.swift */,
 				DDB21BE9080F97CB3E6D8B5A /* SnippetTests.swift */,
 				7A14D6D672B17824D1C12B92 /* TransferTests.swift */,
 				9B879EE3A999882AD670AF25 /* VaultStoreTests.swift */,
@@ -512,6 +519,8 @@
 		A3EFD85B01D2068EFE4AAB22 /* Vault */ = {
 			isa = PBXGroup;
 			children = (
+				012622DF11C7BEFD3A626B19 /* ShelfVault.swift */,
+				AADB74398022D59CAA6440E6 /* ShelfVaultView.swift */,
 				2A1739EC85C3ECD2734B8ED8 /* VaultAuth.swift */,
 				1AE2C7E72AEA69569B57F0C4 /* VaultPage.swift */,
 				AE4588138B4102A2013E9E4D /* VaultStore.swift */,
@@ -722,6 +731,8 @@
 				B914652AC0A0CAE9FA1E7C33 /* ShelfKeys.swift in Sources */,
 				08EA042376A0FA93EA9CDCFD /* ShelfModel.swift in Sources */,
 				376D8931CC99E76AA5181D09 /* ShelfTour.swift in Sources */,
+				AA1A6419BA6BEA699B02E6EF /* ShelfVault.swift in Sources */,
+				0824B257452940279930E3BF /* ShelfVaultView.swift in Sources */,
 				A7C03F726647619D9D08AC8A /* ShelfView.swift in Sources */,
 				41BD4D1785088CF0855F762C /* ShortcutCenter.swift in Sources */,
 				E5CA8743EB9B5D60F07B8359 /* ShortcutKey.swift in Sources */,
@@ -758,6 +769,7 @@
 				2BE8C6D0F2FE2C3EA2EE6860 /* ProtectedTransferTests.swift in Sources */,
 				BF3B8FAA1823F8E694A950ED /* QueueTests.swift in Sources */,
 				ED57D93D175512025C51EB53 /* SelectionTests.swift in Sources */,
+				BDD22DD1527F4644C1764806 /* ShelfVaultTests.swift in Sources */,
 				B81A3FA541A113CC526E7A3E /* SnippetTests.swift in Sources */,
 				27E547A8B606FD5FCFB03305 /* TransferTests.swift in Sources */,
 				38BD6177B8121E19791BEF6B /* VaultStoreTests.swift in Sources */,
@@ -886,7 +898,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -971,7 +983,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 16;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

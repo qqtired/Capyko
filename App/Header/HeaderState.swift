@@ -1,7 +1,34 @@
 import SwiftUI
+import Combine
 
 @MainActor
 final class HeaderState: ObservableObject {
+    let protection = ShelfVault()
+    private var protectionChanged: AnyCancellable?
+
+    init() {
+        protectionChanged = protection.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    // Ordinary board queries, file targets and search facets must never
+    // receive a vault ID. Only the shelf’s navigation combines the two lists.
+    var displayBoards: [Board] {
+        var result = boards
+        let ordinary = Set(boards.map(\.id))
+        let visible = protection.tabs.filter { !ordinary.contains($0.id) }
+        for item in visible.sorted(by: { ($0.position ?? .max) < ($1.position ?? .max) }) {
+            result.insert(item.board, at: min(item.position ?? result.count, result.count))
+        }
+        return result
+    }
+
+    var selectedTab: UUID? { protection.tabID ?? query.board }
+
+    func privateTab(_ id: UUID) -> VaultTab? {
+        guard !boards.contains(where: { $0.id == id }) else { return nil }
+        return protection.tabs.first(where: { $0.id == id })
+    }
+
     @Published var boards: [Board] = [] {
         didSet { if boards != oldValue { updateSuggestions() } }
     }
@@ -46,7 +73,8 @@ final class HeaderState: ObservableObject {
     private var suppressed = false
 
     func search(_ text: String) {
-        guard draft == nil else { return }
+        guard draft == nil, !protection.busy else { return }
+        if protection.active { switchBoard(nil) }
         searching = true
         focused = true
         suppressed = false
@@ -64,12 +92,19 @@ final class HeaderState: ObservableObject {
     }
 
     func switchBoard(_ id: UUID?) {
+        if let id, let tab = privateTab(id) {
+            if searching { restore(ClipQuery()) }
+            protection.open(tab)
+            return
+        }
         restore(ClipQuery(board: id))
     }
 
     func reset() { switchBoard(query.board) }
 
     func restore(_ value: ClipQuery) {
+        // The public query is reset as the last part of the transfer.
+        if !protection.moving { protection.leave() }
         draft = nil
         confirmingDelete = false
         drag = nil

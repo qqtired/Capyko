@@ -112,15 +112,17 @@ struct ShelfHeader: View {
                         .padding(.trailing, 6)
 
                         Button { state.switchBoard(nil) } label: {
-                            TabLabel(board: nil, selected: state.query.board == nil)
+                            TabLabel(board: nil, selected: state.selectedTab == nil)
                         }
                         .buttonStyle(.plain)
                         .help(tr("Буфер обмена", "Clipboard") + "  ⌘1")
                         .id(StripItem.history)
 
-                        ForEach(state.boards) { board in
+                        ForEach(state.displayBoards) { board in
                             Group {
-                                if examples {
+                                if let tab = state.privateTab(board.id) {
+                                    protectedTab(tab)
+                                } else if examples {
                                     Button { state.switchBoard(board.id) } label: {
                                         TabLabel(board: board, selected: state.query.board == board.id)
                                     }
@@ -132,6 +134,7 @@ struct ShelfHeader: View {
 
                         if !examples {
                             Button {
+                                state.protection.leave()
                                 state.draft = Board(name: "", color: BoardTint.blue)
                             } label: {
                                 Image(systemName: "plus").font(.system(size: 15))
@@ -148,16 +151,22 @@ struct ShelfHeader: View {
                     .onPreferenceChange(BoardWidths.self) { widths = $0 }
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of: state.query.board, initial: true) {
-                    if let id = state.query.board {
+                .onChange(of: state.selectedTab, initial: true) {
+                    if let id = state.selectedTab {
                         reader.scrollTo(StripItem.board(id))
                     } else {
                         reader.scrollTo(StripItem.history, anchor: .trailing)
                     }
                 }
-                .onChange(of: state.boards.map(\.id)) {
+                .onChange(of: state.displayBoards.map(\.id)) {
                     state.drag = nil
-                    if let id = state.query.board { reader.scrollTo(StripItem.board(id)) }
+                    if let id = state.selectedTab { reader.scrollTo(StripItem.board(id)) }
+                }
+                .onChange(of: space.size.width) {
+                    if let id = state.selectedTab { reader.scrollTo(StripItem.board(id), anchor: .center) }
+                }
+                .onChange(of: state.protection.opened) {
+                    if let id = state.protection.tabID { reader.scrollTo(StripItem.board(id), anchor: .center) }
                 }
             }
         }
@@ -165,14 +174,42 @@ struct ShelfHeader: View {
 
     private enum StripItem: Hashable { case history, board(UUID) }
 
+    private func protectedTab(_ tab: VaultTab) -> some View {
+        let active = state.selectedTab == tab.id
+        return Button {
+            state.switchBoard(tab.id)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "touchid")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.orange)
+                if let emoji = tab.board.emoji, !emoji.isEmpty { Text(emoji) }
+                Text(tab.board.name).font(.system(size: 13, weight: .medium)).lineLimit(1).frame(maxWidth: 180)
+                if active && state.protection.opened {
+                    Image(systemName: "lock.open.fill").font(.caption2)
+                }
+            }
+            .padding(.horizontal, 10).frame(height: 29)
+            .background(.orange.opacity(active ? 0.22 : 0.10), in: Capsule())
+            .overlay { Capsule().strokeBorder(.orange.opacity(active ? 0.65 : 0.32)) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(tr("Защищённая доска · Touch ID или пароль Mac", "Protected board · Touch ID or Mac password"))
+        .accessibilityLabel(tr("Защищённая доска \(tab.board.name)", "Protected board \(tab.board.name)"))
+        .accessibilityIdentifier("shelf.protected.\(tab.id.uuidString)")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
     private func boardTab(_ board: Board) -> some View {
         let edit = {
+            state.protection.leave()
             state.draft = board
         }
         let activate = {
-            if state.query.board == board.id { edit() } else { state.switchBoard(board.id) }
+            if state.selectedTab == board.id && !state.protection.active { edit() } else { state.switchBoard(board.id) }
         }
-        return BoardButton(board: board, selected: state.query.board == board.id,
+        return BoardButton(board: board, selected: state.selectedTab == board.id,
                            activate: activate, edit: edit, protectID: toolsAvailable ? board.id : nil, begin: {
             if !pending { state.drag = BoardDrag(id: board.id, original: state.boards.map(\.id), widths: widths) }
         }, move: { delta in

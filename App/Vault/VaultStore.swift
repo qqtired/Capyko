@@ -13,12 +13,22 @@ struct VaultBoard: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     var name: String
     var entries: [VaultEntry]
+    // Absent on Beta 15 boards until the user explicitly renames one.
+    var tab: VaultTab? = nil
+}
+
+/// Public shelf routing only. Never include a card, excerpt or count here.
+struct VaultTab: Identifiable, Codable, Equatable, Sendable {
+    var board: Board
+    var position: Int? = nil
+    var id: UUID { board.id }
 }
 
 /// A separate encrypted document. No card metadata or search index goes to ClipLibrary.
 @MainActor
 final class VaultStore: ObservableObject {
     @Published private(set) var boards: [VaultBoard] = []
+    @Published private(set) var tabs: [VaultTab] = []
     @Published private(set) var isUnlocked = false
     @Published private(set) var isUnlocking = false
 
@@ -26,12 +36,18 @@ final class VaultStore: ObservableObject {
         let account: UUID
         let key: SymmetricKey
         var revision: SHA256.Digest?
-        var header: Data { Data("Capyko.Vault.1.\(account.uuidString)".utf8) }
+        func header(index: Data?) -> Data {
+            guard let index else { return Data("Capyko.Vault.1.\(account.uuidString)".utf8) }
+            return Data("Capyko.Vault.2.\(account.uuidString)".utf8) + index
+        }
     }
 
     private struct Document: Codable {
         let account: UUID
         let sealed: Data
+        // Store the exact bytes covered by the authentication tag. Re-encoding
+        // a property list need not produce identical bytes on every OS version.
+        let index: Data?
     }
 
     private let file: URL
@@ -45,6 +61,7 @@ final class VaultStore: ObservableObject {
         file = directory.appendingPathComponent("Vault.bin")
         authenticate = VaultAuth.authenticate
         loadKey = VaultAuth.loadKey
+        tabs = Self.preview(file)
     }
 
     // Inject both services together so a test double never reaches the login keychain.
@@ -53,6 +70,29 @@ final class VaultStore: ObservableObject {
         file = directory.appendingPathComponent("Vault.bin")
         self.authenticate = authenticate
         self.loadKey = { _, create in try await loadKey(create) }
+        tabs = Self.preview(file)
+    }
+
+    // These are unverified labels until unlock. Only the authenticated boards
+    // may supply content. Read just the index, avoiding a copy of the ciphertext.
+    private static func preview(_ file: URL) -> [VaultTab] {
+        struct Preview: Decodable { let index: Data? }
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
+              let preview = try? PropertyListDecoder().decode(Preview.self, from: data),
+              let tabs = try? decodeTabs(preview.index) else { return [] }
+        return tabs
+    }
+
+    private static func decodeTabs(_ index: Data?) throws -> [VaultTab] {
+        guard let index else { return [] }
+        let tabs = try PropertyListDecoder().decode([VaultTab].self, from: index)
+        guard Set(tabs.map(\.id)).count == tabs.count else { throw VaultError.read }
+        for tab in tabs {
+            guard try ClipLibrary.validated(tab.board) == tab.board, (tab.position ?? 0) >= 0 else {
+                throw VaultError.read
+            }
+        }
+        return tabs
     }
 
     func unlock() async throws {
@@ -78,7 +118,10 @@ final class VaultStore: ObservableObject {
             let document: Document?
             do {
                 document = try data.map { try PropertyListDecoder().decode(Document.self, from: $0) }
-            } catch { throw VaultError.read }
+            } catch {
+                tabs = []
+                throw VaultError.read
+            }
             // Never replace a missing key for an existing document.
             let account = document?.account ?? UUID()
             let key = try await loadKey(account, document == nil)
@@ -88,11 +131,24 @@ final class VaultStore: ObservableObject {
             var session = Access(account: account, key: key, revision: data.map { SHA256.hash(data: $0) })
             let contents: [VaultBoard]
             if let document {
+                try checkRevision(session)
                 do {
                     let box = try AES.GCM.SealedBox(combined: document.sealed)
-                    let plain = try AES.GCM.open(box, using: key, authenticating: session.header)
+                    let plain = try AES.GCM.open(box, using: key, authenticating: session.header(index: document.index))
                     contents = try PropertyListDecoder().decode([VaultBoard].self, from: plain)
-                } catch { throw VaultError.read }
+                    guard Set(contents.map(\.id)).count == contents.count,
+                          try Self.decodeTabs(document.index) == contents.compactMap(\.tab) else {
+                        throw VaultError.read
+                    }
+                    for board in contents {
+                        if let tab = board.tab, tab.id != board.id || tab.board.name != board.name {
+                            throw VaultError.read
+                        }
+                    }
+                } catch {
+                    tabs = []
+                    throw VaultError.read
+                }
             } else {
                 contents = []
                 try save(contents, using: &session)
@@ -100,6 +156,8 @@ final class VaultStore: ObservableObject {
             try Task.checkCancellation()
             access = session
             boards = contents
+            let verified = contents.compactMap(\.tab)
+            if tabs != verified { tabs = verified }
             isUnlocked = true
         }
         pending = task
@@ -121,15 +179,21 @@ final class VaultStore: ObservableObject {
     }
 
     @discardableResult
-    func createBoard(name: String, contents: [ClipContent] = [], metadata: [Card] = []) throws -> UUID {
+    func createBoard(name: String, contents: [ClipContent] = [], metadata: [Card] = [],
+                     tab: VaultTab? = nil) throws -> UUID {
         try edit { boards in
             let name = try checkedName(name)
+            let label = tab.map { Board(id: $0.id, name: name, color: $0.board.color, emoji: $0.board.emoji) }
+            let route = VaultTab(board: try ClipLibrary.validated(label ?? Board(name: name)), position: tab?.position)
+            guard (route.position ?? 0) >= 0, !boards.contains(where: { $0.id == route.id }) else {
+                throw LibraryError.invalidBoard
+            }
             guard metadata.isEmpty || metadata.count == contents.count else { throw LibraryError.missingClip }
             let entries = try contents.enumerated().map { index, content in
                 let card = metadata.isEmpty ? nil : metadata[index]
                 return VaultEntry(content: try StoredClip(content).content, title: card?.title, date: card?.date ?? Date())
             }
-            let board = VaultBoard(name: name, entries: entries)
+            let board = VaultBoard(id: route.id, name: name, entries: entries, tab: route)
             boards.append(board)
             return board.id
         }
@@ -138,7 +202,11 @@ final class VaultStore: ObservableObject {
     func renameBoard(_ id: UUID, name: String) throws {
         try edit { boards in
             guard let index = boards.firstIndex(where: { $0.id == id }) else { throw LibraryError.missingBoard }
-            boards[index].name = try checkedName(name)
+            let name = try checkedName(name)
+            var tab = boards[index].tab ?? VaultTab(board: Board(id: id, name: name))
+            tab.board.name = name
+            boards[index].tab = tab
+            boards[index].name = name
         }
     }
 
@@ -182,6 +250,8 @@ final class VaultStore: ObservableObject {
         try save(copy, using: &session)
         access = session
         boards = copy
+        let updated = copy.compactMap(\.tab)
+        if tabs != updated { tabs = updated }
         return result
     }
 
@@ -191,18 +261,28 @@ final class VaultStore: ObservableObject {
         catch { throw VaultError.read }
     }
 
-    private func save(_ contents: [VaultBoard], using session: inout Access) throws {
-        // A second instance or restored file must not lose changes to a stale session.
-        guard try read().map({ SHA256.hash(data: $0) }) == session.revision else {
+    private func checkRevision(_ session: Access) throws {
+        do {
+            let revision = try read().map { SHA256.hash(data: $0) }
+            guard revision == session.revision else { throw VaultError.read }
+        } catch {
             lock()
+            tabs = Self.preview(file)
             throw VaultError.read
         }
+    }
+
+    private func save(_ contents: [VaultBoard], using session: inout Access) throws {
+        // A second instance or restored file must not lose changes to a stale session.
+        try checkRevision(session)
         do {
             let encoder = PropertyListEncoder()
             encoder.outputFormat = .binary
-            let box = try AES.GCM.seal(encoder.encode(contents), using: session.key, authenticating: session.header)
+            let index = try encoder.encode(contents.compactMap(\.tab))
+            let box = try AES.GCM.seal(encoder.encode(contents), using: session.key,
+                                       authenticating: session.header(index: index))
             guard let sealed = box.combined else { throw VaultError.write }
-            let data = try encoder.encode(Document(account: session.account, sealed: sealed))
+            let data = try encoder.encode(Document(account: session.account, sealed: sealed, index: index))
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                 withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try data.write(to: file, options: .atomic)

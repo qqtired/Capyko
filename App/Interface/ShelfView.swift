@@ -3,6 +3,13 @@ import SwiftUI
 struct ShelfView: View {
     @ObservedObject var model: ShelfModel
     @ObservedObject var options: Options
+    @ObservedObject private var protection: ShelfVault
+
+    init(model: ShelfModel, options: Options) {
+        self.model = model
+        self.options = options
+        self.protection = model.protection
+    }
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
 
@@ -167,7 +174,7 @@ struct ShelfView: View {
                     .padding(.leading, vertical ? 12 : 18)
                     .padding(.top, vertical ? 10 : 0)
                     .accessibilityIdentifier("shelf.removeExamples")
-                } else if model.hasReturn {
+                } else if model.hasReturn && !protection.active {
                     Button { model.goBack() } label: {
                         Label(tr("К результатам", "Back to results"), systemImage: "arrow.uturn.backward")
                             .labelStyle(ShelfNavigationLabel(vertical: vertical))
@@ -179,7 +186,9 @@ struct ShelfView: View {
             }
             .zIndex(2)
             .allowsHitTesting(model.lesson == nil || model.lesson == .examples || model.header.searching)
-            if let message = model.failed {
+            if protection.active {
+                ShelfVaultView(vault: protection, metrics: metrics, singleClick: options.singleClick)
+            } else if let message = model.failed {
                 VStack(spacing: 10) {
                     Text(verbatim: message)
                     Button(tr("Повторить", "Retry")) { model.update() }
@@ -192,7 +201,7 @@ struct ShelfView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if model.hints && options.showHints && (model.lesson == nil || model.lesson == .examples) && !model.cards.isEmpty {
+            if !protection.active && model.hints && options.showHints && (model.lesson == nil || model.lesson == .examples) && !model.cards.isEmpty {
                 Text(vertical ? tr("↵  Копировать    Пробел  Просмотр", "↵  Copy    Space  Preview") :
                         tr("↵  Копировать     ⌥↵  Только текст     Пробел  Просмотр     ⌘E  Изменить     ⌘F  Поиск     ⌘N  Создать",
                         "↵  Copy     ⌥↵  Plain text     Space  Preview     ⌘E  Edit     ⌘F  Search     ⌘N  New"))

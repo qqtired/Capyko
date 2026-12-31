@@ -1186,3 +1186,52 @@ extension WindowTests {
         }
     }
 }
+
+extension WindowTests {
+    func testProtectedShelfRendersInPlace() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let key = SymmetricKey(size: .bits256)
+        let store = VaultStore(directory: directory, authenticate: {}, loadKey: { _ in key })
+        let app = try Session(demo: true, testingVault: store)
+        let old = AppLanguage.current
+        let active = Session.active
+        app.start(offline: true)
+        defer { app.stop(); AppLanguage.current = old; Session.active = active }
+        app.options.wasWelcomed = true
+        app.options.language = .ru
+        app.options.reduceMotion = true
+        Session.active = app
+        app.model.protection.focus = .init(state: { _ in .ready }, activate: { _ in })
+        let boards = [Board(name: "Поездка", emoji: "🏔️"), Board(name: "Car"), Board(name: "Студия", emoji: "🎨")]
+        for board in boards { try await app.library.save(board) }
+        let car = boards[1]
+        try await app.library.add(.init(kind: .text, text: "Запись на шиномонтаж в пятницу в 10:30."), source: nil, board: car.id)
+        try await app.library.add(.init(kind: .text, text: "Давление в шинах — проверить перед поездкой."), source: nil, board: car.id)
+        let view = try XCTUnwrap(app.panel.contentView)
+        app.panel.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 300), display: false)
+        app.panel.appearance = NSAppearance(named: .darkAqua)
+        app.model.open()
+        try await settle(view)
+        app.model.header.switchBoard(car.id)
+        app.model.protection.confirm(car)
+        try await settle(view)
+        try save(view, name: "confirm-board")
+        app.model.protection.proceed()
+        try await settle(view)
+        let id = try XCTUnwrap(app.model.header.privateTab(car.id)?.id)
+        try save(view, name: "locked-board")
+        app.model.header.switchBoard(id)
+        try await settle(view)
+        XCTAssertTrue(app.model.protection.opened)
+        XCTAssertEqual(app.model.protection.entries.count, 2)
+        try save(view, name: "unlocked-board")
+        app.options.shelfPosition = .right
+        app.panel.setFrame(NSRect(x: 0, y: 0, width: 288, height: 740), display: false)
+        try await settle(view)
+        try save(view, name: "private-side")
+        app.model.header.switchBoard(nil)
+        try await settle(view)
+        XCTAssertFalse(store.isUnlocked)
+        try save(view, name: "return-history")
+    }
+}
