@@ -14,6 +14,8 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         let state: @MainActor (NSWindow) -> State
         let activate: @MainActor (NSWindow) -> Void
 
+        var sameVisibleShelf: @MainActor (NSWindow, pid_t?) -> Bool = { _, _ in false }
+
         static let live = Focus(state: { window in
             guard window.isVisible, !NSApp.isHidden else { return .elsewhere }
             if NSApp.isActive, window.isKeyWindow { return .ready }
@@ -28,6 +30,15 @@ final class VaultWindow: NSWindow, NSWindowDelegate {
         }, activate: { window in
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
+        }, sameVisibleShelf: { window, origin in
+            guard window is FloatingShelf, window.isVisible, window.isOnActiveSpace,
+                  !window.isMiniaturized, !NSApp.isHidden, NSApp.modalWindow == nil else { return false }
+            if let key = NSApp.keyWindow, key !== window, key.isVisible, !(key is NSPanel) { return false }
+            // Only the app that was underneath the shelf when the user chose
+            // this tab can still be in front. Never reveal over a third app.
+            guard let front = NSWorkspace.shared.frontmostApplication,
+                  front.activationPolicy == .regular else { return true }
+            return front.processIdentifier == getpid() || front.processIdentifier == origin
         })
     }
 

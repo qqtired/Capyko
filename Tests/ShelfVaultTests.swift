@@ -80,18 +80,11 @@ final class ShelfVaultTests: XCTestCase {
         header.switchBoard(boards[0].id)
         XCTAssertTrue(route.entries.isEmpty)
         user.focus = .returning
+        route.focus.sameVisibleShelf = { _, _ in true }
         header.switchBoard(car.id)
-        try await wait { if case .returning = route.phase { true } else { false } }
-        app.resigned()
-        app.outsideMouseDown(at: NSPoint(x: -1, y: -1))
-        try await Task.sleep(for: .milliseconds(430))
+        try await wait { route.opened }
         XCTAssertTrue(model.isPresented)
-        XCTAssertTrue(route.entries.isEmpty)
-        try await Task.sleep(for: .milliseconds(21))
-        route.workspaceDidSwitch()
-        XCTAssertTrue(route.entries.isEmpty)
         user.focus = .ready
-        route.resumeIfFocused()
         XCTAssertTrue(route.opened)
         XCTAssertEqual(user.requests, 1)
         XCTAssertEqual(route.deadlines[car.id], expires)
@@ -209,8 +202,7 @@ extension ShelfVaultTests {
         var restorations = 0
         route.focus = .init(state: { _ in user.focus }, activate: { _ in
             restorations += 1
-            if restorations == 2 { user.focus = .ready }
-        })
+        }, sameVisibleShelf: { _, _ in true })
         let car = Board(name: "Car")
         try await app.library.save(car)
         for i in 0..<4 {
@@ -228,17 +220,12 @@ extension ShelfVaultTests {
         XCTAssertTrue(model.isPresented)
         XCTAssertTrue(route.busy)
         accepted = true
-        try await wait { if case .returning = route.phase { true } else { false } }
+        try await wait { route.opened }
         XCTAssertTrue(vault.isUnlocked)
-        XCTAssertTrue(route.entries.isEmpty)
         XCTAssertEqual(model.header.privateTab(car.id)?.board, car)
         let count = try await app.library.stats().count
         XCTAssertEqual(count, 0)
-        try await Task.sleep(for: .milliseconds(21))
-        route.workspaceDidSwitch()
-        XCTAssertTrue(route.entries.isEmpty)
-        try await wait { route.opened }
-        XCTAssertEqual(restorations, 2)
+        XCTAssertEqual(restorations, 1)
         XCTAssertEqual(route.tabID, car.id)
         XCTAssertEqual(route.entries.count, 4)
     }
@@ -344,7 +331,7 @@ extension ShelfVaultTests {
         XCTAssertEqual(BoardCountdown.label(seconds: 8), "0:08")
     }
 
-    func testAutomaticReturnAfterMacUsesPreviousApplicationForThePrompt() async throws {
+    func testVisibleShelfOpensWithoutAnyKeyOrActivationCallback() async throws {
         let user = Identity()
         let app = try testSession(user)
         defer { app.stop() }
@@ -354,25 +341,40 @@ extension ShelfVaultTests {
         let route = app.model.protection
         var activations = 0
         user.focus = .elsewhere
-        route.focus = .init(state: { _ in user.focus }, activate: { _ in
-            activations += 1
-            if activations == 2 { user.focus = .ready }
-        })
+        route.focus = .init(state: { _ in .elsewhere }, activate: { _ in activations += 1 },
+                            sameVisibleShelf: { _, _ in true })
         app.model.header.switchBoard(car)
-        try await wait { activations == 1 }
-        XCTAssertTrue(route.entries.isEmpty)
-        route.workspaceDidSwitch()
-        try await wait { route.opened }
-        XCTAssertEqual(activations, 2)
+        try await wait { !route.busy }
+        XCTAssertTrue(route.opened)
+        XCTAssertEqual(activations, 1)
         XCTAssertEqual(route.entries.count, 1)
         XCTAssertEqual(user.requests, 2)
-        app.model.header.switchBoard(nil)
-        user.focus = .elsewhere
+        route.workspaceDidSwitch()
+        XCTAssertTrue(route.entries.isEmpty)
+        route.focus.sameVisibleShelf = { _, _ in false }
         app.model.header.switchBoard(car)
-        try await wait { activations == 3 }
-        app.model.header.switchBoard(nil)
-        try await Task.sleep(for: .milliseconds(120))
-        XCTAssertEqual(activations, 3)
+        try await wait { !route.busy }
+        XCTAssertFalse(route.opened)
+        XCTAssertFalse(app.vault.isUnlocked)
+        XCTAssertEqual(activations, 1)
+        XCTAssertTrue(route.entries.isEmpty)
+    }
+
+    func testHiddenOrMaskedPanelCannotRevealAfterAnOwnerCheck() async throws {
+        let user = Identity()
+        let app = try testSession(user)
+        defer { app.stop() }
+        try await app.vault.unlock()
+        let car = try app.vault.createBoard(name: "Car")
+        app.vault.lock()
+        let route = app.model.protection
+        user.waiting = true
+        route.focus.sameVisibleShelf = { _, _ in true }
+        app.model.header.switchBoard(car)
+        try await wait { user.requests == 2 }
+        app.model.masked = true
+        user.waiting = false
+        try await wait { !route.busy }
         XCTAssertFalse(app.vault.isUnlocked)
         XCTAssertFalse(route.active)
     }

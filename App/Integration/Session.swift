@@ -144,7 +144,8 @@ final class Session: NSObject, ObservableObject {
         // While pinned, each return to the panel can originate in a different app.
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .sink { [weak self] notification in
-                guard let self, self.options.shelfPinned, self.model.isPresented || self.samplePurpose == .empty,
+                guard let self, self.options.shelfPinned, !self.presentingAuthentication,
+                      self.model.isPresented || self.samplePurpose == .empty,
                       let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       app.processIdentifier != getpid() else { return }
                 self.destination = app
@@ -393,6 +394,10 @@ final class Session: NSObject, ObservableObject {
     }
 
     func reopen() {
+        if model.isPresented, model.protection.opened {
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
         if welcome != nil { showWelcome(); return }
         if samplePurpose == .appearance { settings?.bringForward(); return }
         if let tour { tour.panel.makeKeyAndOrderFront(nil); return }

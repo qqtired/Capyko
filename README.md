@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.19/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.19">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.20/Capyko.dmg"><strong>Download the Mac beta</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.20">Release notes</a> &nbsp; · &nbsp;
   <a href="docs/INSTALL_AGENT.md">Installation guide</a> &nbsp; · &nbsp;
   <a href="PRIVACY.md">Privacy</a>
 </p>
@@ -22,13 +22,13 @@
 
 ## Get started
 
-1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.19/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
+1. Download the [universal DMG](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.20/Capyko.dmg), drag **Capyko** into **Applications**, then open the installed copy. No Xcode required. The welcome screen shows sample cards. Finish setup to start recording your copies.
 2. Copy a few things with **⌘C**. Press **⇧⌘V** to open the shelf above the Dock. If that shortcut is already taken, choose another in **Settings → Shortcuts**.
 3. Start typing, or move through the cards with **←** and **→**. Press **Space** to preview. The preview follows your selection.
 4. Double-click a card or press **Return** to copy it. Back in your previous app, press **⌘V**. You can enable direct paste in **Settings → Pasting**.
 
 > [!IMPORTANT]
-> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.19/SHA256SUMS).
+> This beta is ad-hoc signed and has not been notarized by Apple. [Gatekeeper](https://support.apple.com/en-us/102445) may block it. You can also [build Capyko locally](#build-from-source). The release includes a [SHA-256 checksum](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.20/SHA256SUMS).
 
 If macOS cannot verify the developer, review the [first-launch and installation guide](docs/INSTALL_AGENT.md). The decision to open a trusted download belongs to you.
 

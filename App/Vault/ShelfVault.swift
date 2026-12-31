@@ -22,7 +22,6 @@ final class ShelfVault: ObservableObject {
     enum Phase: Equatable {
         case inactive
         case authenticating(Request)
-        case returning(Request)
         case moving(Request)
         case locked(VaultTab)
         case open(VaultTab)
@@ -36,7 +35,6 @@ final class ShelfVault: ObservableObject {
     @Published private(set) var expanded = false
     private weak var session: Session?
     private var task: Task<Void, Never>?
-    private var deadline: Task<Void, Never>?
     // Diagnostics are constant event names only, never clipboard data, board
     // names, authentication results from the OS, owner IDs, or key bytes.
     private let log = Logger(subsystem: "solutions.tired.Capyko", category: "BoardAccess")
@@ -47,7 +45,7 @@ final class ShelfVault: ObservableObject {
     var active: Bool { phase != .inactive }
     var busy: Bool {
         switch phase {
-        case .authenticating, .returning, .moving: true
+        case .authenticating, .moving: true
         default: false
         }
     }
@@ -63,7 +61,7 @@ final class ShelfVault: ObservableObject {
         switch phase {
         case .inactive: nil
         case .open(let tab), .locked(let tab): tab.id
-        case .moving(let request), .authenticating(let request), .returning(let request), .failed(let request, _): request.board.id
+        case .moving(let request), .authenticating(let request), .failed(let request, _): request.board.id
         }
     }
     var entries: [VaultEntry] {
@@ -82,10 +80,6 @@ final class ShelfVault: ObservableObject {
             if tabs.contains(tab) { phase = .locked(tab) }
         }.store(in: &observers)
         let center = NotificationCenter.default
-        for event in [NSWindow.didBecomeKeyNotification, NSApplication.didBecomeActiveNotification] {
-            center.publisher(for: event, object: event == NSWindow.didBecomeKeyNotification ? owner.panel : nil)
-                .sink { [weak self] _ in self?.resumeIfFocused() }.store(in: &observers)
-        }
         workspaceFocusChanges()
         center.publisher(for: NSWindow.didResignKeyNotification, object: owner.panel)
             .sink { [weak self] _ in self?.resign() }.store(in: &observers)
@@ -124,10 +118,6 @@ final class ShelfVault: ObservableObject {
             log.debug("workspace-change-during-prompt")
             return
         }
-        // SecurityAgent can post the final activation change after Keychain
-        // has already returned success. Keep the opaque gate until the app
-        // AND its shelf actually have focus. No progress timer can reveal it.
-        if case .returning = phase { return }
         resign()
     }
 
@@ -172,6 +162,7 @@ final class ShelfVault: ObservableObject {
         session.model.header.blur()
         session.panel.sharingType = .none
         let token = generation
+        let origin = session.destination?.processIdentifier
         phase = .authenticating(request)
         task = Task { [weak self, weak session] in
             guard let self, let session else { return }
@@ -222,28 +213,31 @@ final class ShelfVault: ObservableObject {
                 case .open(let tab):
                     target = tab
                 }
-                // LA and Keychain can return before AppKit delivers key/active
-                // notifications. Allow the last activation change to settle,
-                // then request focus even if macOS selected the previous app.
+                // LocalAuthentication may reactivate the app underneath a floating
+                // shelf. Let its trailing resign-key event pass. There is no
+                // requirement that macOS grant this LSUIElement keyboard focus.
                 if !reuse, !session.offline { try await Task.sleep(for: .milliseconds(90)) }
-                guard generation == token, session.model.isPresented, session.vault.hasGrant(for: target.id) else {
-                    if generation == token { leave(force: true) }
+                guard generation == token else { return }
+                guard session.model.isPresented, !session.model.masked,
+                      session.vault.isUnlocked, session.vault.scope == target.id,
+                      session.vault.hasGrant(for: target.id), tabID == target.id,
+                      session.model.header.privateTab(target.id) == target else {
+                    leave(force: true)
                     return
                 }
-                phase = .returning(.open(target))
+                let hasFocus = focus.state(session.panel) == .ready
+                guard hasFocus || focus.sameVisibleShelf(session.panel, origin) else {
+                    log.debug("shelf-no-longer-visible")
+                    lockPending()
+                    return
+                }
                 if !session.offline { session.observeOutside() }
-                restoreAfterPrompt()
-                guard case .returning = phase else { return }
-                deadline = Task { [weak self] in
-                    // Activation is asynchronous. A later key notification can
-                    // also finish this request. A timer alone never reveals data.
-                    for delay in [80, 200, 400] {
-                        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-                        guard self?.generation == token, case .returning = self?.phase else { return }
-                        self?.restoreAfterPrompt()
-                    }
-                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
-                    if self?.generation == token { self?.lockPending() }
+                phase = .open(target)
+                selected = entries.first?.id
+                log.debug("tab-opened")
+                if !hasFocus {
+                    focus.activate(session.panel)
+                    if !session.offline, !NSApp.isActive { requestKeyboardFocus(for: session.panel, token: token) }
                 }
             } catch {
                 guard generation == token else { return }
@@ -266,31 +260,30 @@ final class ShelfVault: ObservableObject {
         }
     }
 
-    private func restoreAfterPrompt() {
-        // AppKit sometimes sends the previous app’s activation 20 ms *after*
-        // Keychain returns. A late transition must not dismiss the current tab.
-        guard case .returning = phase, let session, session.model.isPresented else { return }
-        if focus.state(session.panel) != .ready { focus.activate(session.panel) }
-        resumeIfFocused()
+    // An accessory app cannot rely on NSApp.activate() being granted after
+    // authentication. Ask Launch Services to foreground this running bundle
+    // once, independently of displaying the already authorized tab.
+    private func requestKeyboardFocus(for panel: NSPanel, token: UUID) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.createsNewApplicationInstance = false
+        configuration.allowsRunningApplicationSubstitution = false
+        configuration.addsToRecentItems = false
+        configuration.promptsUserIfNeeded = false
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { [weak self, weak panel] app, _ in
+            guard app?.processIdentifier == getpid() else { return }
+            Task { @MainActor in
+                guard let self, self.generation == token, self.opened, let panel, panel.isVisible,
+                      self.session?.model.isPresented == true else { return }
+                panel.makeKey()
+            }
+        }
     }
 
     private func lockPending() {
         let id = tabID
         leave(force: true)
         if let tab = tabs.first(where: { $0.id == id }) { phase = .locked(tab) }
-    }
-
-    func resumeIfFocused() {
-        guard case .returning(let request) = phase,
-              let session, session.model.isPresented, !session.model.masked,
-              focus.state(session.panel) == .ready, session.vault.isUnlocked else { return }
-        deadline?.cancel()
-        deadline = nil
-        guard case .open(let tab) = request, session.vault.scope == tab.id, session.vault.hasGrant(for: tab.id)
-        else { lockPending(); return }
-        log.debug("tab-opened")
-        phase = .open(tab)
-        selected = entries.first?.id
     }
 
     func resign() {
@@ -317,8 +310,6 @@ final class ShelfVault: ObservableObject {
         generation = UUID()
         task?.cancel()
         task = nil
-        deadline?.cancel()
-        deadline = nil
         phase = .inactive
         expanded = false
         selected = nil

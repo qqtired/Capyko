@@ -6,7 +6,7 @@
 
 ### Установка
 
-[Скачать Capyko.dmg](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.19/Capyko.dmg) · [Выпуск и контрольные суммы](https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.19) · [Подробная инструкция](docs/INSTALL_AGENT.md)
+[Скачать Capyko.dmg](https://github.com/qqtired/Capyko/releases/download/v1.0.0-beta.20/Capyko.dmg) · [Выпуск и контрольные суммы](https://github.com/qqtired/Capyko/releases/tag/v1.0.0-beta.20) · [Подробная инструкция](docs/INSTALL_AGENT.md)
 
 Откройте DMG, перетащите Capyko в «Программы» и запустите оттуда. Xcode не нужен. Если установлена Beta 13 или более ранняя версия, сначала завершите Capyko, затем замените приложение. История и настройки хранятся отдельно.
 

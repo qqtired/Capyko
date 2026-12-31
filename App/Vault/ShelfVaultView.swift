@@ -10,7 +10,7 @@ struct ShelfVaultView: View {
             switch vault.phase {
             case .inactive:
                 EmptyView()
-            case .authenticating, .returning:
+            case .authenticating:
                 ProgressView().controlSize(.small)
             case .moving(.unprotect):
                 progress(tr("Снимаем защиту…", "Removing protection…"))
